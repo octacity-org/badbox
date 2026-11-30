@@ -844,6 +844,8 @@ fn scan_file(
         for finding in &mut findings {
             finding.start = lines.position(&source, finding.owner_start as usize);
             finding.end = lines.position(&source, finding.owner_end as usize);
+            finding.anchor_start_pos = lines.position(&source, finding.anchor_start as usize);
+            finding.anchor_end_pos = lines.position(&source, finding.anchor_end as usize);
         }
     }
     let mut scan = FileScan {

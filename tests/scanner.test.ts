@@ -748,7 +748,7 @@ rule zig/correlated-ordering for zig {
 
     const result = await inspect({ paths: [source], rulePaths: [rules] });
     expect(result.diagnostics).toEqual([]);
-    expect(result.recordWidth).toBe(9);
+    expect(result.recordWidth).toBe(15);
     const owners = await Promise.all(records(result).map(ownerText));
     expect(owners).toEqual([
       "fn sameReceiver() void { stmt.reset(); stmt.clearBindings(); }",
@@ -1548,5 +1548,70 @@ ${clause}
     await Bun.write(rulePath, rule("scala", code("target()")));
     await expect(inspect({ paths: [root], rulePaths: [rulePath] }))
       .rejects.toThrow("callable grouping, which is not mapped for scala");
+  });
+
+  test("reports match anchors with non-ASCII positions and preserves alignment under truncation and result cache", async () => {
+    const root = await temporaryRoot();
+    const source = join(root, "anchors.rs");
+    const rulePath = join(root, "rules.badbox");
+    const codeText = [
+      "fn first() {",
+      '    let _label = "café😀"; a.clone(); b.clone();',
+      "}",
+      "fn second() {",
+      "    c.clone();",
+      "    d.clone();",
+      "}",
+      "",
+    ].join("\n");
+    await Bun.write(source, codeText);
+    await Bun.write(rulePath, `#badbox 1
+rule rust/clones for rust {
+  summary "clones"
+  find code(v) \`v.clone()\`
+  group by nearest callable
+  when count > 1
+  report {
+    severity warning
+    message "clones ({count})"
+    evidence "clone calls"
+  }
+}
+`);
+    const bytes = new TextEncoder().encode(codeText);
+    const decodeSlice = (start: number, end: number) => new TextDecoder().decode(bytes.slice(start, end));
+
+    const firstRun = await inspect({ paths: [source], rulePaths: [rulePath], profile: true });
+    expect(firstRun.diagnostics).toEqual([]);
+    const all = records(firstRun);
+    expect(all).toHaveLength(2);
+    expect(decodeSlice(all[0]!.anchorStart, all[0]!.anchorEnd)).toBe("a.clone()");
+    // Line 2: `    let _label = "café😀"; ` has 26 Unicode code points, so `a.clone()` starts at col 27 and ends at col 36.
+    expect([
+      all[0]!.anchorStartLine,
+      all[0]!.anchorStartColumn,
+      all[0]!.anchorEndLine,
+      all[0]!.anchorEndColumn,
+    ]).toEqual([2, 27, 2, 36]);
+    expect(decodeSlice(all[1]!.anchorStart, all[1]!.anchorEnd)).toBe("c.clone()");
+    expect([
+      all[1]!.anchorStartLine,
+      all[1]!.anchorStartColumn,
+      all[1]!.anchorEndLine,
+      all[1]!.anchorEndColumn,
+    ]).toEqual([5, 5, 5, 14]);
+
+    // Second run with same inputs hits the native result cache and preserves exact anchor fields.
+    const cachedRun = await inspect({ paths: [source], rulePaths: [rulePath], profile: true });
+    expect(cachedRun.performance?.resultCacheHits).toBe(1);
+    expect(records(cachedRun)).toEqual(all);
+
+    // Truncated run keeps anchors aligned with the surviving finding.
+    const truncated = await inspect({ paths: [source], rulePaths: [rulePath], maxFindings: 1 });
+    expect(truncated.truncated).toBe(true);
+    expect(truncated.findingCount).toBe(2);
+    const kept = records(truncated);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toEqual(all[0]);
   });
 });

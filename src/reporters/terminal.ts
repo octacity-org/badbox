@@ -5,6 +5,8 @@ export function reportCheck(result: CheckResult, baseline?: Baseline): void {
   for (const finding of iterateFindings(result)) {
     console.log(`${finding.file}:${finding.startLine}:${finding.startColumn}-` +
       `${finding.endLine}:${finding.endColumn} ` +
+      `(at ${finding.anchorStartLine}:${finding.anchorStartColumn}-` +
+      `${finding.anchorEndLine}:${finding.anchorEndColumn}) ` +
       `[${finding.rule.severity}] ${finding.rule.id}: ` +
       `${finding.message} ` +
       `(${finding.observed} > ${finding.rule.threshold} ${finding.rule.evidenceSubject})`);

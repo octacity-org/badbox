@@ -25,9 +25,10 @@ rewriting or LLM reasoning to the native engine.
 - `badbox test` runs DSL `test` fixtures from `.badbox/` against their own rule. Failed tests,
   invalid rules, and an empty test set produce a nonzero exit. `count` requires `findings 1`.
 - `badbox check` accepts `--rules`, `--param`, `--max-findings`, `--json`, and `--baseline-ref`.
-  Text output prints `file:startLine:startColumn-endLine:endColumn`; JSON and the API also keep
-  byte offsets. `--baseline-ref` checks a temporary git worktree of the ref with the current rules
-  and hides findings with the same rule, repository-relative file, and owner source text.
+  Text output prints `file:startLine:startColumn-endLine:endColumn (at anchorStartLine:anchorStartColumn-anchorEndLine:anchorEndColumn)`;
+  JSON and the API also keep byte offsets for both the owner and the match anchor. `--baseline-ref`
+  checks a temporary git worktree of the ref with the current rules and hides findings with the
+  same rule, repository-relative file, and owner source text.
 - A `badbox-ignore <rule-id>...` comment on the line directly above an owner's first line suppresses
   those rules for that owner. Suppressed findings are counted in `suppressedCount`, never dropped
   silently.
@@ -146,9 +147,12 @@ type detection.
 - Owners are byte ranges. Preserve exact offsets, including equal-looking owners at different
   positions.
 - Counts deduplicate selected ranges within an owner.
-- Compact findings are nine `u32` values: file ID, rule ID, owner start, owner end, observed count,
-  start line, start column, end line, and end column. Lines and columns are 1-based, columns count
-  code points, and the end column is exclusive. Paths and rule metadata are interned separately.
+- Compact findings are 15 `u32` values: file ID, rule ID, owner start, owner end, observed count,
+  owner start line, start column, end line, end column, and match anchor start, anchor end, anchor
+  start line, anchor start column, anchor end line, and anchor end column. The anchor is the first
+  counted match in the owner (smallest start offset, ties broken by smaller end). Lines and columns
+  are 1-based, columns count code points, and end columns are exclusive. Paths and rule metadata
+  are interned separately.
 - Normal output is bounded by `maxFindings`, while exact total finding and observed counts remain
   available.
 - File concurrency is bounded. Rule, parse, and compact result caches are process-local,

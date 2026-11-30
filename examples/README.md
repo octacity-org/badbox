@@ -55,9 +55,10 @@ illustrative.
 `languages` lists supported languages discovered, even if no loaded rule targets
 one. `checkedFiles` counts error-free files actually analyzed with relevant rules.
 
-`findings` is a flat `Uint32Array` with a record width of nine:
+`findings` is a flat `Uint32Array` with a record width of 15:
 `fileId`, `ruleId`, `ownerStart`, `ownerEnd`, exact `observed` count,
-`startLine`, `startColumn`, `endLine`, and `endColumn`. File
+`startLine`, `startColumn`, `endLine`, `endColumn`, `anchorStart`, `anchorEnd`,
+`anchorStartLine`, `anchorStartColumn`, `anchorEndLine`, and `anchorEndColumn`. File
 paths occur once in `files`; IDs, thresholds, severity, messages, language, and
 evidence labels occur once in `rules`. By default, at most 10,000 records are
 returned. `maxFindings` can lower or raise that budget, and zero provides a
