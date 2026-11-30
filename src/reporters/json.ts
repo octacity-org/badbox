@@ -8,6 +8,8 @@ export function formatJson(result: CheckResult, baseline?: Baseline): string {
     rule: finding.rule.id,
     severity: finding.rule.severity,
     message: finding.message,
+    ...(finding.help !== undefined ? { help: finding.help } : {}),
+    ...(finding.rule.docs !== undefined ? { docs: finding.rule.docs } : {}),
     observed: finding.observed,
     threshold: finding.rule.threshold,
     evidence: finding.rule.evidenceSubject,
