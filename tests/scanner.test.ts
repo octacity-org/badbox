@@ -1549,4 +1549,38 @@ ${clause}
     await expect(inspect({ paths: [root], rulePaths: [rulePath] }))
       .rejects.toThrow("callable grouping, which is not mapped for scala");
   });
+
+  test("inspect exposes rule report help and docs and renders help placeholders per finding", async () => {
+    const root = await temporaryRoot();
+    const source = join(root, "sample.rs");
+    const rulePath = join(root, "rules.badbox");
+    await Bun.write(source, "fn example() { a.clone(); b.clone(); c.clone(); }\n");
+    await Bun.write(rulePath, `#badbox 1
+rule rust/clones-with-help for rust {
+  summary "excessive clones"
+  param limit = 1
+  find code(value) \`value.clone()\`
+  group by nearest callable
+  when count > limit
+  report {
+    severity warning
+    message "found {count} clones"
+    evidence "clone calls"
+    help "Reduce {count} clones to at most {limit} ({{keep}})."
+    docs "https://example.org/rules/rust/clones"
+  }
+}
+`);
+    const result = await inspect({
+      paths: [source],
+      rulePaths: [rulePath],
+      parameters: { "rust/clones-with-help.limit": 2 },
+    });
+    expect(result.rules[0]?.help).toBe("Reduce {count} clones to at most 2 ({{keep}}).");
+    expect(result.rules[0]?.docs).toBe("https://example.org/rules/rust/clones");
+    const findings = records(result);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.help).toBe("Reduce 3 clones to at most 2 ({keep}).");
+    expect(findings[0]?.rule.docs).toBe("https://example.org/rules/rust/clones");
+  });
 });

@@ -246,6 +246,8 @@ struct ResolvedRule {
     threshold: u32,
     /// Message with parameters rendered; `{count}` and `{{`/`}}` escapes remain for each finding.
     message: String,
+    /// Optional help text with parameters rendered; `{count}` and `{{`/`}}` escapes remain.
+    help: Option<String>,
 }
 
 struct ExecutionGroup {
@@ -482,26 +484,20 @@ fn resolve_rules(
             } else {
                 rule.threshold.greater_than()
             };
-            let message = rule
-                .message
-                .iter()
-                .map(|part| match part {
-                    MessagePart::Text(text) => escape_braces(text),
-                    MessagePart::Count => "{count}".to_owned(),
-                    // The count threshold parameter shows the threshold this check applies.
-                    MessagePart::Parameter(name)
-                        if rule.threshold_parameter.as_ref() == Some(name) =>
-                    {
-                        threshold.to_string()
-                    }
-                    MessagePart::Parameter(name) => match parameters.get(name) {
-                        Some(ParameterValue::Integer(value)) => value.to_string(),
-                        Some(ParameterValue::Boolean(value)) => value.to_string(),
-                        Some(ParameterValue::String(value)) => escape_braces(value),
-                        None => unreachable!("lowering rejects undeclared message parameters"),
-                    },
-                })
-                .collect();
+            let message = render_template(
+                &rule.message,
+                rule.threshold_parameter.as_deref(),
+                &parameters,
+                threshold,
+            );
+            let help = rule.help.as_deref().map(|parts| {
+                render_template(
+                    parts,
+                    rule.threshold_parameter.as_deref(),
+                    &parameters,
+                    threshold,
+                )
+            });
             let mut fingerprint = blake3::Hasher::new();
             fingerprint.update(&loaded.fingerprint);
             fingerprint.update(&threshold.to_le_bytes());
@@ -526,7 +522,33 @@ fn resolve_rules(
                 fingerprint: *fingerprint.finalize().as_bytes(),
                 threshold,
                 message,
+                help,
             })
+        })
+        .collect()
+}
+
+fn render_template(
+    parts: &[MessagePart],
+    threshold_parameter: Option<&str>,
+    parameters: &BTreeMap<String, ParameterValue>,
+    threshold: u32,
+) -> String {
+    parts
+        .iter()
+        .map(|part| match part {
+            MessagePart::Text(text) => escape_braces(text),
+            MessagePart::Count => "{count}".to_owned(),
+            // The count threshold parameter shows the threshold this check applies.
+            MessagePart::Parameter(name) if threshold_parameter == Some(name.as_str()) => {
+                threshold.to_string()
+            }
+            MessagePart::Parameter(name) => match parameters.get(name) {
+                Some(ParameterValue::Integer(value)) => value.to_string(),
+                Some(ParameterValue::Boolean(value)) => value.to_string(),
+                Some(ParameterValue::String(value)) => escape_braces(value),
+                None => unreachable!("lowering rejects undeclared template parameters"),
+            },
         })
         .collect()
 }
@@ -897,6 +919,8 @@ fn scan(options: ScanOptions) -> Result<ScanOutput> {
                 summary: rule.summary.clone(),
                 severity: rule.severity,
                 message: resolved.message.clone(),
+                help: resolved.help.clone(),
+                docs: rule.docs.clone(),
                 threshold: resolved.threshold,
                 evidence_subject: rule.evidence.subject.clone(),
             }

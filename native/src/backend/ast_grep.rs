@@ -1214,6 +1214,8 @@ function Example {
             summary: "test".to_owned(),
             severity: crate::model::Severity::Info,
             message: vec![crate::rule_ir::MessagePart::Text("test".to_owned())],
+            help: None,
+            docs: None,
             parameters: Default::default(),
             threshold_parameter: None,
             selection: StructuralSelection::Pattern(

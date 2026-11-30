@@ -344,3 +344,68 @@ fn code_patterns_can_select_a_node_from_their_context() {
         }
     );
 }
+
+#[test]
+fn report_accepts_optional_help_and_docs_and_rejects_empty_or_duplicate_fields() {
+    let minimal = parse(&rule_with("  find code(value) `value.clone()`")).expect("minimal rule");
+    assert_eq!(minimal.rules[0].report.help, None);
+    assert_eq!(minimal.rules[0].report.docs, None);
+
+    let full = parse(
+        r#"#badbox 1
+rule python/fit-before-split for python {
+  summary "fit_transform before train_test_split"
+  find code(learner, data) `learner.fit_transform(data)`
+  group by nearest callable
+  when count > 0
+  report {
+    severity warning
+    message "fit_transform runs before train_test_split ({count})"
+    evidence "fit before split"
+    help "Split first, then fit the transformer on the training split only."
+    docs "https://example.org/rules/ml/fit-before-split"
+  }
+}
+"#,
+    )
+    .expect("rule with help and docs parses");
+    assert_eq!(
+        full.rules[0].report.help.as_deref(),
+        Some("Split first, then fit the transformer on the training split only.")
+    );
+    assert_eq!(
+        full.rules[0].report.docs.as_deref(),
+        Some("https://example.org/rules/ml/fit-before-split")
+    );
+
+    let report_with = |extra: &str| {
+        format!(
+            r#"#badbox 1
+rule rust/test for rust {{
+  summary "summary"
+  find code(value) `value.clone()`
+  group by nearest callable
+  when count > 0
+  report {{
+    severity info
+    message "message"
+    evidence "evidence"
+    {extra}
+  }}
+}}
+"#
+        )
+    };
+    for (extra, expected) in [
+        (r#"help "   ""#, "help must not be empty"),
+        (r#"docs """#, "docs must not be empty"),
+        ("help \"a\"\n    help \"b\"", "duplicate help"),
+        (
+            "docs \"https://example.org/a\"\n    docs \"https://example.org/b\"",
+            "duplicate docs",
+        ),
+    ] {
+        let error = parse(&report_with(extra)).expect_err(extra);
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}

@@ -92,7 +92,13 @@ fn lower_rule(rule: tiny_dsl::Rule) -> Result<Rule> {
             .collect(),
         Group::Node(kinds) => kinds,
     };
-    let message = message_template(&rule.report.message, &rule.parameters, &rule.id)?;
+    let message = message_template(&rule.report.message, "message", &rule.parameters, &rule.id)?;
+    let help = rule
+        .report
+        .help
+        .as_deref()
+        .map(|text| message_template(text, "help", &rule.parameters, &rule.id))
+        .transpose()?;
     Ok(Rule {
         id: rule.id,
         language,
@@ -103,6 +109,8 @@ fn lower_rule(rule: tiny_dsl::Rule) -> Result<Rule> {
             tiny_dsl::Severity::Error => Severity::Error,
         },
         message,
+        help,
+        docs: rule.report.docs,
         parameters,
         threshold_parameter,
         selection,
@@ -116,9 +124,10 @@ fn lower_rule(rule: tiny_dsl::Rule) -> Result<Rule> {
     })
 }
 
-/// Split `{count}` and `{parameter}` placeholders out of a message; `{{` and `}}` are literal braces.
+/// Split `{count}` and `{parameter}` placeholders out of a template; `{{` and `}}` are literal braces.
 fn message_template(
     message: &str,
+    field: &str,
     parameters: &[tiny_dsl::Parameter],
     rule_id: &str,
 ) -> Result<Vec<MessagePart>> {
@@ -136,7 +145,7 @@ fn message_template(
                         Some('}') => break,
                         Some(character) if character != '{' => name.push(character),
                         _ => bail!(
-                            "rule {rule_id} message has an unclosed {{; write {{{{ for a literal brace"
+                            "rule {rule_id} {field} has an unclosed {{; write {{{{ for a literal brace"
                         ),
                     }
                 }
@@ -147,7 +156,7 @@ fn message_template(
                 if name == "count" {
                     ensure!(
                         !declared,
-                        "rule {rule_id} message placeholder {{count}} is ambiguous because a \
+                        "rule {rule_id} {field} placeholder {{count}} is ambiguous because a \
                          parameter is also named count"
                     );
                     parts.push(MessagePart::Count);
@@ -155,13 +164,13 @@ fn message_template(
                     parts.push(MessagePart::Parameter(name));
                 } else {
                     bail!(
-                        "rule {rule_id} message uses unknown placeholder {{{name}}}; \
+                        "rule {rule_id} {field} uses unknown placeholder {{{name}}}; \
                          use {{count}} or a declared parameter"
                     );
                 }
             }
             '}' => {
-                bail!("rule {rule_id} message has an unmatched }}; write }}}} for a literal brace")
+                bail!("rule {rule_id} {field} has an unmatched }}; write }}}} for a literal brace")
             }
             character => text.push(character),
         }
@@ -754,6 +763,67 @@ rule rust/messages for rust {{
             ("param count = 1", "{count}", "ambiguous"),
         ] {
             let error = compile(&rule(parameters, message)).expect_err(message);
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn report_help_and_docs_lower_into_rule_ir_with_message_validation() {
+        let rule = |parameters: &str, report_extra: &str| {
+            format!(
+                r#"#badbox 1
+rule rust/help-docs for rust {{
+  summary "help and docs"
+  {parameters}
+  find code(value) `value.clone()`
+  group by nearest callable
+  when count > 0
+  report {{
+    severity info
+    message "clones"
+    evidence "clone calls"
+    {report_extra}
+  }}
+}}
+"#
+            )
+        };
+
+        let minimal = compile(&rule("", "")).expect("minimal rule lowers");
+        assert_eq!(minimal[0].help, None);
+        assert_eq!(minimal[0].docs, None);
+
+        let full = compile(&rule(
+            "param limit = 2",
+            r#"help "Keep clones <= {limit} (found {count}), literal {{braces}}"
+    docs "https://example.org/rules/rust/clones""#,
+        ))
+        .expect("help and docs lower");
+        assert_eq!(
+            full[0].help.as_deref(),
+            Some(
+                [
+                    MessagePart::Text("Keep clones <= ".to_owned()),
+                    MessagePart::Parameter("limit".to_owned()),
+                    MessagePart::Text(" (found ".to_owned()),
+                    MessagePart::Count,
+                    MessagePart::Text("), literal {braces}".to_owned()),
+                ]
+                .as_slice()
+            )
+        );
+        assert_eq!(
+            full[0].docs.as_deref(),
+            Some("https://example.org/rules/rust/clones")
+        );
+
+        for (parameters, help, expected) in [
+            ("", "{limit}", "unknown placeholder {limit}"),
+            ("", "open {count", "unclosed {"),
+            ("", "close }", "unmatched }"),
+            ("param count = 1", "{count}", "ambiguous"),
+        ] {
+            let error = compile(&rule(parameters, &format!(r#"help "{help}""#))).expect_err(help);
             assert!(error.to_string().contains(expected), "{error}");
         }
     }

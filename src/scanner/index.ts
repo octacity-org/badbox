@@ -73,6 +73,7 @@ export function* iterateFindings(result: CheckResult): IterableIterator<FindingR
       file,
       rule,
       message: renderMessage(rule.message, observed),
+      ...(rule.help !== undefined ? { help: renderMessage(rule.help, observed) } : {}),
       ownerStart: result.findings[offset + findingRecord.ownerStart]!,
       ownerEnd: result.findings[offset + findingRecord.ownerEnd]!,
       observed,

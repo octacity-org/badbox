@@ -51,6 +51,10 @@ export interface RuleMetadata {
   readonly summary: string;
   /** Template with parameters rendered; `{count}` is the observed count, `{{`/`}}` are braces. */
   readonly message: string;
+  /** Optional help template with parameters rendered; `{count}` and `{{`/`}}` behave like `message`. */
+  readonly help?: string;
+  /** Optional documentation URL for the rule. */
+  readonly docs?: string;
   readonly severity: CheckSeverity;
   readonly threshold: number;
   readonly evidenceSubject: string;
@@ -121,6 +125,8 @@ export interface FindingRecord {
   readonly rule: RuleMetadata;
   /** The rule message rendered for this finding. */
   readonly message: string;
+  /** The rule help rendered for this finding, when declared. */
+  readonly help?: string;
   readonly ownerStart: number;
   readonly ownerEnd: number;
   readonly observed: number;

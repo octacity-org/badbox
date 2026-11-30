@@ -270,3 +270,70 @@ test("-v and --version print the package version", async () => {
   expect(extra.code).toBe(1);
   expect(extra.stderr).toContain("badbox -v | --version");
 });
+
+test("check --json includes report help and docs while default terminal output stays unchanged", async () => {
+  const project = await mkdtemp(join(tmpdir(), "badbox-cli-help-docs-"));
+  temporaryRoots.push(project);
+  await mkdir(join(project, ".badbox"));
+  await mkdir(join(project, "src"));
+  await Bun.write(join(project, ".badbox", "clones.badbox"), `#badbox 1
+
+rule rust/excessive-clones for rust {
+  summary "Function contains multiple clone calls"
+  param limit = 1
+  find code(value) \`value.clone()\`
+  group by nearest callable
+  when count > limit
+  report {
+    severity warning
+    message "{count} clone calls, limit {limit}"
+    evidence "clone call sites"
+    help "Borrow instead of cloning (found {count}, limit {limit}, literal {{x}})."
+    docs "https://example.org/rules/rust/excessive-clones"
+  }
+}
+
+rule rust/excessive-unwraps for rust {
+  summary "Function contains multiple unwrap calls"
+  find code(value) \`value.unwrap()\`
+  group by nearest callable
+  when count > 1
+  report {
+    severity info
+    message "too many unwraps"
+    evidence "unwrap call sites"
+  }
+}
+`);
+  await Bun.write(
+    join(project, "src", "sample.rs"),
+    "fn example() { a.clone(); b.clone(); a.unwrap(); b.unwrap(); }\n",
+  );
+
+  const jsonResult = await runCli(project, "check", "--json");
+  expect(jsonResult.code).toBe(0);
+  expect(jsonResult.stderr).toBe("");
+  const parsed = JSON.parse(jsonResult.stdout) as { findings: Record<string, unknown>[] };
+  expect(parsed.findings).toHaveLength(2);
+  expect(parsed.findings[0]).toMatchObject({
+    rule: "rust/excessive-clones",
+    message: "2 clone calls, limit 1",
+    help: "Borrow instead of cloning (found 2, limit 1, literal {x}).",
+    docs: "https://example.org/rules/rust/excessive-clones",
+  });
+  expect(parsed.findings[1]).toMatchObject({
+    rule: "rust/excessive-unwraps",
+    message: "too many unwraps",
+  });
+  expect("help" in parsed.findings[1]!).toBe(false);
+  expect("docs" in parsed.findings[1]!).toBe(false);
+
+  const terminalResult = await runCli(project, "check");
+  expect(terminalResult.code).toBe(0);
+  expect(terminalResult.stderr).toBe("");
+  expect(terminalResult.stdout).toContain(
+    "sample.rs:1:1-1:63 [warning] rust/excessive-clones: 2 clone calls, limit 1 (2 > 1 clone call sites)",
+  );
+  expect(terminalResult.stdout).not.toContain("Borrow instead of cloning");
+  expect(terminalResult.stdout).not.toContain("https://example.org/rules/rust/excessive-clones");
+});
