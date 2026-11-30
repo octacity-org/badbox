@@ -15,6 +15,7 @@ test("native scan returns interned tables and fixed-width integer findings", asy
   expect(result.rules.map((rule) => rule.id)).toEqual([
     "go/excessive-goroutines",
     "powershell/excessive-invoke-expression",
+    "python/fit-before-split",
     "rust/excessive-clones",
     "zig/excessive-as-casts",
   ]);
