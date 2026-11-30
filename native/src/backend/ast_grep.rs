@@ -63,7 +63,8 @@ pub struct FinderPlan {
     selectors: Vec<Arc<CompiledStructuralSelector>>,
     primary_uses: Vec<Vec<usize>>,
     relation_selectors: Vec<Vec<Vec<usize>>>,
-    ordering_uses: Vec<Vec<OrderingUse>>,
+    ordering_uses: Vec<Vec<RelationUse>>,
+    correlated_range_uses: Vec<Vec<RelationUse>>,
     rules_need_sequence: Vec<bool>,
     rules_need_correlation: Vec<bool>,
     needs_ranges: Vec<bool>,
@@ -72,10 +73,24 @@ pub struct FinderPlan {
 }
 
 #[derive(Clone, Copy)]
-struct OrderingUse {
+struct RelationUse {
     rule_index: usize,
     relation_index: usize,
     selection_index: usize,
+}
+
+#[derive(Clone, Copy)]
+struct RangeFact {
+    range: ByteRange,
+    kind: u16,
+    correlation_id: u32,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum GroupCorrelationKey {
+    None,
+    Single(Option<u32>),
+    Many(Vec<Option<u32>>),
 }
 
 #[derive(Clone, Copy)]
@@ -477,7 +492,8 @@ fn intern_selector(
     selectors: &mut Vec<Arc<CompiledStructuralSelector>>,
     primary_uses: &mut Vec<Vec<usize>>,
     needs_ranges: &mut Vec<bool>,
-    ordering_uses: &mut Vec<Vec<OrderingUse>>,
+    ordering_uses: &mut Vec<Vec<RelationUse>>,
+    correlated_range_uses: &mut Vec<Vec<RelationUse>>,
 ) -> usize {
     if let Some(id) = ids.get(&selector.selection) {
         return *id;
@@ -488,6 +504,7 @@ fn intern_selector(
     primary_uses.push(Vec::new());
     needs_ranges.push(false);
     ordering_uses.push(Vec::new());
+    correlated_range_uses.push(Vec::new());
     id
 }
 
@@ -611,6 +628,7 @@ impl StructuralBackend for AstGrepBackend {
         let mut primary_uses = Vec::new();
         let mut needs_ranges = Vec::new();
         let mut ordering_uses = Vec::new();
+        let mut correlated_range_uses = Vec::new();
         let mut relation_selectors = Vec::with_capacity(rules.len());
         let mut rules_need_sequence = vec![false; rules.len()];
         let mut rules_need_correlation = vec![false; rules.len()];
@@ -622,6 +640,7 @@ impl StructuralBackend for AstGrepBackend {
                 &mut primary_uses,
                 &mut needs_ranges,
                 &mut ordering_uses,
+                &mut correlated_range_uses,
             );
             primary_uses[primary].push(rule_index);
             relation_selectors.push(
@@ -647,9 +666,16 @@ impl StructuralBackend for AstGrepBackend {
                                     &mut primary_uses,
                                     &mut needs_ranges,
                                     &mut ordering_uses,
+                                    &mut correlated_range_uses,
                                 );
                                 if ordering {
-                                    ordering_uses[id].push(OrderingUse {
+                                    ordering_uses[id].push(RelationUse {
+                                        rule_index,
+                                        relation_index,
+                                        selection_index,
+                                    });
+                                } else if !relation.shared_captures[selection_index].is_empty() {
+                                    correlated_range_uses[id].push(RelationUse {
                                         rule_index,
                                         relation_index,
                                         selection_index,
@@ -680,6 +706,7 @@ impl StructuralBackend for AstGrepBackend {
             primary_uses,
             relation_selectors,
             ordering_uses,
+            correlated_range_uses,
             rules_need_sequence,
             rules_need_correlation,
             needs_ranges,
@@ -718,6 +745,15 @@ impl StructuralBackend for AstGrepBackend {
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
+        let mut correlated_range_facts = rules
+            .iter()
+            .map(|rule| {
+                rule.relations
+                    .iter()
+                    .map(|relation| vec![Vec::new(); relation.selectors.len()])
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
         for candidate in file.0.root().dfs() {
             let kind = usize::from(candidate.kind_id());
             let selector_ids = plan
@@ -734,6 +770,21 @@ impl StructuralBackend for AstGrepBackend {
                 };
                 if plan.needs_ranges[selector_id] {
                     selector_ranges[selector_id].push((byte_range(&matched), matched.kind_id()));
+                }
+                for range_use in &plan.correlated_range_uses[selector_id] {
+                    let rule = rules[range_use.rule_index];
+                    let shared_captures = &rule.relations[range_use.relation_index].shared_captures
+                        [range_use.selection_index];
+                    if let Some(correlation_id) = capture_interner.intern(&matched, shared_captures)
+                    {
+                        correlated_range_facts[range_use.rule_index][range_use.relation_index]
+                            [range_use.selection_index]
+                            .push(RangeFact {
+                                range: byte_range(&matched),
+                                kind: matched.kind_id(),
+                                correlation_id,
+                            });
+                    }
                 }
                 let ordering_started = (!plan.ordering_uses[selector_id].is_empty())
                     .then(|| profile.then(Instant::now))
@@ -809,6 +860,7 @@ impl StructuralBackend for AstGrepBackend {
                     matched,
                     &plan.relation_selectors[index],
                     &selector_ranges,
+                    &correlated_range_facts[index],
                     &ordering_facts[index],
                     &mut group_cache,
                 )
@@ -922,8 +974,9 @@ fn relations_match(
     candidate: &CandidateMatch,
     relation_selectors: &[Vec<usize>],
     selector_ranges: &[Vec<(ByteRange, u16)>],
+    correlated_range_facts: &[Vec<Vec<RangeFact>>],
     ordering_facts: &[Vec<Vec<OrderingFact>>],
-    group_cache: &mut HashMap<(usize, usize, usize), bool>,
+    group_cache: &mut HashMap<(usize, usize, usize, GroupCorrelationKey), bool>,
 ) -> bool {
     rule.relations
         .iter()
@@ -935,31 +988,60 @@ fn relations_match(
                 &ordering_facts[index],
                 rule.relation_capture_offsets[index],
             ),
-            _ => match relation.target {
-                RelationTarget::Match => relation_matches(
-                    relation,
-                    candidate.matched.range,
-                    Some(candidate.kind),
-                    &relation_selectors[index],
-                    selector_ranges,
-                ),
-                RelationTarget::Group => *group_cache
-                    .entry((
-                        index,
-                        candidate.matched.owner.range.start,
-                        candidate.matched.owner.range.end,
-                    ))
-                    .or_insert_with(|| {
-                        relation_matches(
-                            relation,
-                            candidate.matched.owner.range,
-                            None,
-                            &relation_selectors[index],
-                            selector_ranges,
-                        )
-                    }),
-            },
+            _ => {
+                let primary_correlations = if candidate.correlation_ids.is_empty() {
+                    &[][..]
+                } else {
+                    let offset = rule.relation_capture_offsets[index];
+                    &candidate.correlation_ids[offset..offset + relation.shared_captures.len()]
+                };
+                match relation.target {
+                    RelationTarget::Match => relation_matches(
+                        relation,
+                        candidate.matched.range,
+                        Some(candidate.kind),
+                        &relation_selectors[index],
+                        selector_ranges,
+                        &correlated_range_facts[index],
+                        primary_correlations,
+                    ),
+                    RelationTarget::Group => {
+                        let correlation_key = group_correlation_key(relation, primary_correlations);
+                        *group_cache
+                            .entry((
+                                index,
+                                candidate.matched.owner.range.start,
+                                candidate.matched.owner.range.end,
+                                correlation_key,
+                            ))
+                            .or_insert_with(|| {
+                                relation_matches(
+                                    relation,
+                                    candidate.matched.owner.range,
+                                    None,
+                                    &relation_selectors[index],
+                                    selector_ranges,
+                                    &correlated_range_facts[index],
+                                    primary_correlations,
+                                )
+                            })
+                    }
+                }
+            }
         })
+}
+
+fn group_correlation_key(
+    relation: &CompiledRelationCondition,
+    primary_correlations: &[Option<u32>],
+) -> GroupCorrelationKey {
+    if relation.shared_captures.iter().all(Vec::is_empty) {
+        GroupCorrelationKey::None
+    } else if primary_correlations.len() == 1 {
+        GroupCorrelationKey::Single(primary_correlations[0])
+    } else {
+        GroupCorrelationKey::Many(primary_correlations.to_vec())
+    }
 }
 
 fn ordering_relation_matches(
@@ -1014,21 +1096,35 @@ fn relation_matches(
     target_kind: Option<u16>,
     selector_ids: &[usize],
     selector_ranges: &[Vec<(ByteRange, u16)>],
+    correlated_facts: &[Vec<RangeFact>],
+    primary_correlations: &[Option<u32>],
 ) -> bool {
-    let selection_matches = |selector_id: &usize| {
-        let ranges = &selector_ranges[*selector_id];
-        ranges.iter().any(|&(range, kind)| match relation.target {
-            // A match is not inside itself. A wrapper of another kind with the same range is.
-            RelationTarget::Match => {
-                contains(range, target) && !(same_range(range, target) && Some(kind) == target_kind)
-            }
-            RelationTarget::Group => contains(target, range),
-        })
+    let range_matches = |range: ByteRange, kind: u16| match relation.target {
+        // A match is not inside itself. A wrapper of another kind with the same range is.
+        RelationTarget::Match => {
+            contains(range, target) && !(same_range(range, target) && Some(kind) == target_kind)
+        }
+        RelationTarget::Group => contains(target, range),
+    };
+    let selection_matches = |(selection_index, selector_id): (usize, &usize)| {
+        if relation.shared_captures[selection_index].is_empty() {
+            selector_ranges[*selector_id]
+                .iter()
+                .any(|&(range, kind)| range_matches(range, kind))
+        } else {
+            let Some(primary_id) = primary_correlations.get(selection_index).copied().flatten()
+            else {
+                return false;
+            };
+            correlated_facts[selection_index].iter().any(|fact| {
+                fact.correlation_id == primary_id && range_matches(fact.range, fact.kind)
+            })
+        }
     };
     let matched = if relation.require_all {
-        selector_ids.iter().all(selection_matches)
+        selector_ids.iter().enumerate().all(selection_matches)
     } else {
-        selector_ids.iter().any(selection_matches)
+        selector_ids.iter().enumerate().any(selection_matches)
     };
     match relation.relation {
         Relation::Has | Relation::Inside => matched,
@@ -1229,5 +1325,81 @@ function Example {
         };
 
         assert!(AstGrepBackend::compile(rule).is_err());
+    }
+
+    #[test]
+    fn correlates_captures_in_group_and_containment_relations_without_cache_collisions() {
+        let select_count = |rule_source: &str, code: &str| -> usize {
+            let rules = crate::frontends::dsl::compile(rule_source).expect("rule compiles");
+            let compiled = rules
+                .into_iter()
+                .map(AstGrepBackend::compile)
+                .collect::<Result<Vec<_>>>()
+                .expect("backend compiles");
+            let refs = compiled.iter().collect::<Vec<_>>();
+            let plan = AstGrepBackend::plan(&refs);
+            let parsed = AstGrepBackend::parse(code, Language::Python).expect("python parses");
+            let selection = AstGrepBackend::select_many(&parsed, &refs, &plan, false);
+            selection.matches[0].len()
+        };
+
+        let lacks_rule = r#"#badbox 1
+rule python/unclosed-handle for python {
+  summary "unclosed handle"
+  find code(h) `h = open_handle()`
+  group by nearest callable
+  where group lacks any { code(h) `h.close()` }
+  when count > 0
+  report {
+    severity warning
+    message "unclosed"
+    evidence "handles"
+  }
+}
+"#;
+        // Same owner has two handles: `a` is closed, `b` is not. Cache must not conflate them.
+        let python_lacks = r#"
+def work():
+    a = open_handle()
+    b = open_handle()
+    a.close()
+"#;
+        assert_eq!(select_count(lacks_rule, python_lacks), 1);
+
+        let inside_rule = r#"#badbox 1
+rule python/locked-write for python {
+  summary "locked write"
+  find code(h) `h.write()`
+  group by nearest callable
+  where match inside any { code(h, body) `with_lock(h, body)` }
+  when count > 0
+  report {
+    severity info
+    message "locked"
+    evidence "writes"
+  }
+}
+"#;
+        let not_inside_rule = r#"#badbox 1
+rule python/unlocked-write for python {
+  summary "unlocked write"
+  find code(h) `h.write()`
+  group by nearest callable
+  where match not inside any { code(h, body) `with_lock(h, body)` }
+  when count > 0
+  report {
+    severity warning
+    message "unlocked"
+    evidence "writes"
+  }
+}
+"#;
+        let python_inside = r#"
+def work():
+    with_lock(a, a.write())
+    with_lock(b, a.write())
+"#;
+        assert_eq!(select_count(inside_rule, python_inside), 1);
+        assert_eq!(select_count(not_inside_rule, python_inside), 1);
     }
 }

@@ -273,29 +273,10 @@ fn lower_conditions(
                     ) || (target == RelationTarget::Match && relation.is_ordering()),
                     "rule {rule_id} uses a relational condition that does not execute yet"
                 );
-                let shared_captures = if relation.is_ordering() {
-                    selections
-                        .iter()
-                        .map(|selection| shared_capture_names(primary_captures, selection, rule_id))
-                        .collect::<Result<Vec<_>>>()?
-                } else {
-                    for selection in selections {
-                        if let Selection::Code { captures, .. } = selection
-                            && let Some(repeated) = captures.iter().find(|capture| {
-                                primary_captures
-                                    .iter()
-                                    .any(|primary| primary.name == capture.name)
-                            })
-                        {
-                            bail!(
-                                "rule {rule_id} repeats capture {} in a relational selector; \
-                                 captures are correlated only by follows and precedes",
-                                repeated.name
-                            );
-                        }
-                    }
-                    vec![Vec::new(); selections.len()]
-                };
+                let shared_captures = selections
+                    .iter()
+                    .map(|selection| shared_capture_names(primary_captures, selection, rule_id))
+                    .collect::<Result<Vec<_>>>()?;
                 Ok(Condition::Relation {
                     target,
                     relation,
@@ -585,14 +566,30 @@ mod tests {
     }
 
     #[test]
-    fn repeated_capture_names_are_rejected_outside_ordering_relations() {
-        for clause in [
-            "where group has any { code(handle) `handle.close()` }",
-            "where group lacks any { code(handle) `handle.close()` }",
-            "where match inside any { code(handle) `consume(handle)` }",
-            "where match not inside any { code(handle) `consume(handle)` }",
+    fn repeated_capture_names_correlate_across_all_relations_and_reject_multi_node_captures() {
+        for (clause, expected_target, expected_relation) in [
+            (
+                "where group has any { code(handle) `handle.close()` }",
+                RelationTarget::Group,
+                Relation::Has,
+            ),
+            (
+                "where group lacks any { code(handle) `handle.close()` }",
+                RelationTarget::Group,
+                Relation::Lacks,
+            ),
+            (
+                "where match inside any { code(handle) `consume(handle)` }",
+                RelationTarget::Match,
+                Relation::Inside,
+            ),
+            (
+                "where match not inside any { code(handle) `consume(handle)` }",
+                RelationTarget::Match,
+                Relation::NotInside,
+            ),
         ] {
-            let error = compile(&format!(
+            let rules = compile(&format!(
                 r#"#badbox 1
 rule rust/unclosed for rust {{
   summary "unclosed"
@@ -608,12 +605,50 @@ rule rust/unclosed for rust {{
 }}
 "#
             ))
-            .expect_err("repeated capture names cannot be correlated here");
+            .expect("repeated single-node capture correlates in non-ordering relations");
+            assert!(
+                matches!(
+                    rules[0].conditions.as_slice(),
+                    [Condition::Relation {
+                        target,
+                        relation,
+                        shared_captures,
+                        ..
+                    }] if *target == expected_target
+                        && *relation == expected_relation
+                        && shared_captures == &[vec!["HANDLE".to_owned()]]
+                ),
+                "{clause}: {:?}",
+                rules[0].conditions
+            );
+        }
+
+        for (primary, auxiliary) in [
+            ("code(args...) `open(args)`", "code(args) `close(args)`"),
+            ("code(args) `open(args)`", "code(args...) `close(args)`"),
+        ] {
+            let error = compile(&format!(
+                r#"#badbox 1
+rule rust/multi-capture for rust {{
+  summary "multi"
+  find {primary}
+  group by nearest callable
+  where group lacks any {{ {auxiliary} }}
+  when count > 0
+  report {{
+    severity info
+    message "multi"
+    evidence "calls"
+  }}
+}}
+"#
+            ))
+            .expect_err("multi-node captures cannot be correlated");
             assert!(
                 error
                     .to_string()
-                    .contains("correlated only by follows and precedes"),
-                "{clause}: {error}"
+                    .contains("cannot correlate multiple capture args"),
+                "{error}"
             );
         }
     }
