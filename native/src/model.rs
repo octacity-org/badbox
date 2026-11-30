@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 pub const DEFAULT_MAX_FINDINGS: u32 = 10_000;
-pub const FINDING_RECORD_WIDTH: u32 = 9;
+pub const FINDING_RECORD_WIDTH: u32 = 15;
 
 fn default_max_findings() -> u32 {
     DEFAULT_MAX_FINDINGS
@@ -208,6 +208,11 @@ pub struct CompactFinding {
     /// Filled from the source after evaluation; the end column is exclusive.
     pub start: Position,
     pub end: Position,
+    pub anchor_start: u32,
+    pub anchor_end: u32,
+    /// Filled from the source after evaluation; the end column is exclusive.
+    pub anchor_start_pos: Position,
+    pub anchor_end_pos: Position,
 }
 
 impl CompactFinding {
@@ -222,6 +227,12 @@ impl CompactFinding {
             self.start.column,
             self.end.line,
             self.end.column,
+            self.anchor_start,
+            self.anchor_end,
+            self.anchor_start_pos.line,
+            self.anchor_start_pos.column,
+            self.anchor_end_pos.line,
+            self.anchor_end_pos.column,
         ]);
     }
 }
