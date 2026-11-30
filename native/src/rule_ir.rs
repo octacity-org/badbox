@@ -10,6 +10,8 @@ pub struct Rule {
     pub summary: String,
     pub severity: Severity,
     pub message: Vec<MessagePart>,
+    pub help: Option<Vec<MessagePart>>,
+    pub docs: Option<String>,
     pub parameters: BTreeMap<String, ParameterValue>,
     pub threshold_parameter: Option<String>,
     pub selection: StructuralSelection,

@@ -239,6 +239,10 @@ pub struct RuleMetadata {
     pub language: Language,
     pub summary: String,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub docs: Option<String>,
     pub severity: Severity,
     pub threshold: u32,
     pub evidence_subject: String,

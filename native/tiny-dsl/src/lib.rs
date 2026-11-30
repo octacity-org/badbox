@@ -124,6 +124,8 @@ pub struct Report {
     pub severity: Severity,
     pub message: String,
     pub evidence: String,
+    pub help: Option<String>,
+    pub docs: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -541,6 +543,8 @@ impl Parser {
         let mut severity = None;
         let mut message = None;
         let mut evidence = None;
+        let mut help = None;
+        let mut docs = None;
         while !self.take_symbol(TokenKind::RightBrace) {
             let field = self.ident()?;
             match field.as_str() {
@@ -555,6 +559,8 @@ impl Parser {
                 }
                 "message" => set_once(&mut message, self.string()?, "message", self)?,
                 "evidence" => set_once(&mut evidence, self.string()?, "evidence", self)?,
+                "help" => set_once(&mut help, self.string()?, "help", self)?,
+                "docs" => set_once(&mut docs, self.string()?, "docs", self)?,
                 _ => return Err(self.error(format!("unknown report field {field}"))),
             }
         }
@@ -562,6 +568,12 @@ impl Parser {
             severity: required(severity, "severity", self)?,
             message: nonempty(required(message, "message", self)?, "message", self)?,
             evidence: nonempty(required(evidence, "evidence", self)?, "evidence", self)?,
+            help: help
+                .map(|value| nonempty(value, "help", self))
+                .transpose()?,
+            docs: docs
+                .map(|value| nonempty(value, "docs", self))
+                .transpose()?,
         })
     }
 

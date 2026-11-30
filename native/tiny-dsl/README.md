@@ -213,13 +213,19 @@ report {
   severity warning
   message "Callable contains too many clone call sites"
   evidence "clone call sites"
+  help "Borrow instead of cloning when ownership is not needed ({count} > {limit})."
+  docs "https://example.org/rules/rust/excessive-clones"
 }
 ```
 
 Severity is `info`, `warning`, or `error`. It labels evidence; a finding does not automatically make
 the Badbox process fail.
 
-Messages can contain placeholders:
+`help` and `docs` are optional, non-empty string fields. `help` explains why the finding matters or
+what to do instead; `docs` gives a documentation URL. Both appear in rule metadata, the `inspect()`
+API, and `check --json`, while default terminal output does not change.
+
+`message` and `help` can contain placeholders:
 
 ```text
 param limit = 4
