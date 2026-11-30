@@ -14,8 +14,11 @@ Each example is a complete rule pack you can pass to `inspect()` or copy into
   declarations.
 - [PowerShell](rules/powershell/excessive-invoke-expression.badbox) counts
   `Invoke-Expression` calls inside functions.
+- [Python](rules/python/fit-before-split.badbox) detects `fit_transform`, `adapt`,
+  or `fit_on_texts` preceding `train_test_split` on the same variable, with
+  `test` fixtures under `rules/python/fixtures/`.
 
-All four use the same ownership and evaluator code. Their thresholds are
+All five use the same ownership and evaluator code. Their thresholds are
 illustrative.
 
 ## Contract

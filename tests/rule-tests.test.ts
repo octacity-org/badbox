@@ -1,8 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { testRules } from "../src/scanner/index.ts";
+
+const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const pythonExampleDir = fileURLToPath(new URL("../examples/rules/python", import.meta.url));
 
 const temporaryRoots: string[] = [];
 
@@ -142,5 +146,27 @@ test rust/missing-rule "unknown" {
     const rules = join(root, "clones.badbox");
     await Bun.write(rules, `#badbox 1\n\n${cloneRule}`);
     expect(await testRules({ rulePaths: [rules] })).toEqual([]);
+  });
+
+  test("Python example rule fixtures pass badbox test", async () => {
+    const results = await testRules({ rulePaths: [pythonExampleDir] });
+    expect(results).toHaveLength(2);
+    expect(results.every((result) => result.passed)).toBe(true);
+
+    const project = await temporaryRoot();
+    await cp(pythonExampleDir, join(project, ".badbox"), { recursive: true });
+    const proc = Bun.spawn([process.execPath, cli, "test"], {
+      cwd: project,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expect(code).toBe(0);
+    expect(stderr).toBe("");
+    expect(stdout).toContain("python/fit-before-split");
   });
 });

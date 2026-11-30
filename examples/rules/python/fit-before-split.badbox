@@ -1,0 +1,30 @@
+#badbox 1
+
+rule python/fit-before-split for python {
+  summary "Transformer fit runs before train_test_split on the same data"
+  find code(learner, method, data) `learner.method(data)`
+  where text(method) in ["adapt", "fit_on_texts", "fit_transform"]
+  group by nearest callable
+  where match precedes any {
+    code(data, rest...) `train_test_split(data, rest)`
+  }
+  when count > 0
+  report {
+    severity warning
+    message "Callable fits a transformer before train_test_split on the same variable ({count})"
+    evidence "fit-before-split sites"
+  }
+}
+
+test python/fit-before-split "reports fitting before splitting the same variable" {
+  input "fixtures/reported.py"
+  expect {
+    findings 1
+    count 1
+  }
+}
+
+test python/fit-before-split "ignores splitting before fitting or fitting different data" {
+  input "fixtures/clean.py"
+  expect findings 0
+}
