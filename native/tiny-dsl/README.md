@@ -287,11 +287,14 @@ resolve to statements in the same lexical block and to the same nearest callable
 sibling statements are allowed. Nested callables and different branch, loop, switch, or
 error-handling blocks do not satisfy the relation. `any` means at least one listed selector has a
 qualifying occurrence; `all` means every listed selector does. Immediate-sibling ordering is not
-implemented. When a capture name occurs in both the primary and an ordering selector, exact captured
-source-text equality is an additional requirement. Multiple shared names must all match;
-multiple-node captures cannot be correlated. Capture values are interned only for the current file
-and are discarded after evaluation. Other target/relation combinations are rejected rather than
-silently ignored.
+implemented.
+
+When a single-node capture name occurs in both the primary selector and a relational selector
+(`has`, `lacks`, `inside`, `not inside`, `follows`, `precedes`, `not follows`, or `not precedes`),
+exact captured source-text equality is an additional requirement. Multiple shared names must all
+match; multiple-node captures cannot be correlated. Capture values are interned only for the
+current file and are discarded after evaluation. Other target/relation combinations are rejected
+rather than silently ignored.
 
 A lexical block is one of the language's statement-list nodes:
 

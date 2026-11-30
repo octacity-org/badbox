@@ -1549,4 +1549,115 @@ ${clause}
     await expect(inspect({ paths: [root], rulePaths: [rulePath] }))
       .rejects.toThrow("callable grouping, which is not mapped for scala");
   });
+
+  test("correlates repeated captures in has, lacks, inside, and not inside without cache collisions", async () => {
+    const root = await temporaryRoot();
+    const source = join(root, "handles.py");
+    const rulePath = join(root, "rules.badbox");
+    await Bun.write(source, `def closed_same():
+    h = open_handle()
+    h.close()
+
+def closed_other():
+    h = open_handle()
+    other.close()
+
+def mixed_same_owner():
+    a = open_handle()
+    b = open_handle()
+    a.close()
+
+def locked_and_unlocked():
+    with_lock(a, a.write())
+    with_lock(b, a.write())
+`);
+    await Bun.write(rulePath, `#badbox 1
+rule python/unclosed-handle for python {
+  summary "opened handle is not closed"
+  find code(h) \`h = open_handle()\`
+  group by nearest callable
+  where group lacks any { code(h) \`h.close()\` }
+  when count > 0
+  report {
+    severity warning
+    message "unclosed handle ({count})"
+    evidence "unclosed handles"
+  }
+}
+
+rule python/closed-handle for python {
+  summary "opened handle is closed"
+  find code(h) \`h = open_handle()\`
+  group by nearest callable
+  where group has any { code(h) \`h.close()\` }
+  when count > 0
+  report {
+    severity info
+    message "closed handle ({count})"
+    evidence "closed handles"
+  }
+}
+
+rule python/locked-write for python {
+  summary "write inside matching lock"
+  find code(h) \`h.write()\`
+  group by nearest callable
+  where match inside any { code(h, body) \`with_lock(h, body)\` }
+  when count > 0
+  report {
+    severity info
+    message "locked write ({count})"
+    evidence "locked writes"
+  }
+}
+
+rule python/unlocked-write for python {
+  summary "write outside matching lock"
+  find code(h) \`h.write()\`
+  group by nearest callable
+  where match not inside any { code(h, body) \`with_lock(h, body)\` }
+  when count > 0
+  report {
+    severity warning
+    message "unlocked write ({count})"
+    evidence "unlocked writes"
+  }
+}
+`);
+    const result = await inspect({ paths: [source], rulePaths: [rulePath] });
+    expect(result.diagnostics).toEqual([]);
+    const summary = await Promise.all(
+      records(result).map(async (finding) => [
+        finding.rule.id,
+        (await ownerText(finding)).split("\n")[0],
+        finding.observed,
+      ]),
+    );
+    expect(summary).toEqual([
+      ["python/closed-handle", "def closed_same():", 1],
+      ["python/unclosed-handle", "def closed_other():", 1],
+      ["python/unclosed-handle", "def mixed_same_owner():", 1],
+      ["python/closed-handle", "def mixed_same_owner():", 1],
+      ["python/locked-write", "def locked_and_unlocked():", 1],
+      ["python/unlocked-write", "def locked_and_unlocked():", 1],
+    ]);
+
+    const multiCaptureRule = join(root, "multi.badbox");
+    await Bun.write(multiCaptureRule, `#badbox 1
+rule python/bad-multi for python {
+  summary "multi capture"
+  find code(args...) \`open_handle(args)\`
+  group by nearest callable
+  where group lacks any { code(args...) \`close_handle(args)\` }
+  when count > 0
+  report {
+    severity warning
+    message "bad"
+    evidence "bad"
+  }
+}
+`);
+    await expect(inspect({ paths: [source], rulePaths: [multiCaptureRule] }))
+      .rejects.toThrow("cannot correlate multiple capture args");
+  });
 });
