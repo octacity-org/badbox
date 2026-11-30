@@ -13,6 +13,10 @@ export function formatJson(result: CheckResult, baseline?: Baseline): string {
     evidence: finding.rule.evidenceSubject,
     start: { line: finding.startLine, column: finding.startColumn, offset: finding.ownerStart },
     end: { line: finding.endLine, column: finding.endColumn, offset: finding.ownerEnd },
+    anchor: {
+      start: { line: finding.anchorStartLine, column: finding.anchorStartColumn, offset: finding.anchorStart },
+      end: { line: finding.anchorEndLine, column: finding.anchorEndColumn, offset: finding.anchorEnd },
+    },
   }));
   return JSON.stringify({
     checkedFiles: result.checkedFiles,

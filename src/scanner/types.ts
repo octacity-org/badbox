@@ -31,7 +31,7 @@ export type CheckLanguage =
   | "zig";
 export type CheckSeverity = "info" | "warning" | "error";
 
-export const findingRecordWidth = 9;
+export const findingRecordWidth = 15;
 
 export const findingRecord = {
   fileId: 0,
@@ -43,6 +43,12 @@ export const findingRecord = {
   startColumn: 6,
   endLine: 7,
   endColumn: 8,
+  anchorStart: 9,
+  anchorEnd: 10,
+  anchorStartLine: 11,
+  anchorStartColumn: 12,
+  anchorEndLine: 13,
+  anchorEndColumn: 14,
 } as const;
 
 export interface RuleMetadata {
@@ -105,8 +111,9 @@ export interface CheckResult {
   readonly suppressedCount: number;
   /**
    * Flat records: fileId, ruleId, ownerStart, ownerEnd, observed, startLine, startColumn, endLine,
-   * endColumn. Offsets are UTF-8 bytes; lines and columns are 1-based, columns count Unicode code
-   * points, and the end column is exclusive.
+   * endColumn, anchorStart, anchorEnd, anchorStartLine, anchorStartColumn, anchorEndLine,
+   * anchorEndColumn. Offsets are UTF-8 bytes; lines and columns are 1-based, columns count Unicode
+   * code points, and end columns are exclusive.
    */
   readonly findings: Uint32Array;
   readonly truncated: boolean;
@@ -128,6 +135,13 @@ export interface FindingRecord {
   readonly startColumn: number;
   readonly endLine: number;
   readonly endColumn: number;
+  /** First counted match in the owner (smallest start offset, ties broken by smaller end). */
+  readonly anchorStart: number;
+  readonly anchorEnd: number;
+  readonly anchorStartLine: number;
+  readonly anchorStartColumn: number;
+  readonly anchorEndLine: number;
+  readonly anchorEndColumn: number;
 }
 
 export interface RuleTestOptions {

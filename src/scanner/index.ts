@@ -80,6 +80,12 @@ export function* iterateFindings(result: CheckResult): IterableIterator<FindingR
       startColumn: result.findings[offset + findingRecord.startColumn]!,
       endLine: result.findings[offset + findingRecord.endLine]!,
       endColumn: result.findings[offset + findingRecord.endColumn]!,
+      anchorStart: result.findings[offset + findingRecord.anchorStart]!,
+      anchorEnd: result.findings[offset + findingRecord.anchorEnd]!,
+      anchorStartLine: result.findings[offset + findingRecord.anchorStartLine]!,
+      anchorStartColumn: result.findings[offset + findingRecord.anchorStartColumn]!,
+      anchorEndLine: result.findings[offset + findingRecord.anchorEndLine]!,
+      anchorEndColumn: result.findings[offset + findingRecord.anchorEndColumn]!,
     };
   }
 }

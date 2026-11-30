@@ -356,8 +356,10 @@ if (result.diagnostics.length > 0) {
 - `profile: true` to include phase timings and cache/execution counters;
 - `maxFindings` to bound returned records while retaining the exact `findingCount`.
 
-Findings are stored as nine `u32` values: file ID, rule ID, owner start and end byte offsets,
-observed count, start line, start column, end line, and end column. File paths and rule metadata are
+Findings are stored as 15 `u32` values: file ID, rule ID, owner start and end byte offsets,
+observed count, owner start/end line and column, and the finding's **anchor** (the first counted
+match in the owner, smallest start offset with ties broken by smaller end: anchor start/end byte
+offsets and anchor start/end line and column). File paths and rule metadata are
 interned separately. Use `iterateFindings()` to decode the records without materializing another
 result array; it also renders each finding's `message`. `suppressedCount` reports findings removed by
 `badbox-ignore` comments.
