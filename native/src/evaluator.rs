@@ -73,6 +73,7 @@ fn count(matches: &[OwnedMatch], options: EvaluationOptions<'_>) -> Result<Evalu
         if findings.len() >= options.max_findings {
             continue;
         }
+        let (anchor_start, anchor_end) = unpack_range(ranges[0]);
         let output_started = options.profile.then(Instant::now);
         findings.push(CompactFinding {
             file_id: options.file_id,
@@ -82,6 +83,10 @@ fn count(matches: &[OwnedMatch], options: EvaluationOptions<'_>) -> Result<Evalu
             observed: u32::try_from(observed).context("observed count exceeds u32")?,
             start: Position::default(),
             end: Position::default(),
+            anchor_start,
+            anchor_end,
+            anchor_start_pos: Position::default(),
+            anchor_end_pos: Position::default(),
         });
         if let Some(output_started) = output_started {
             output_build += output_started.elapsed();
@@ -183,5 +188,33 @@ mod tests {
         assert_eq!(evaluation.finding_count, 1);
         assert_eq!(evaluation.suppressed_count, 1);
         assert_eq!(evaluation.findings[0].owner_start, 200);
+    }
+
+    #[test]
+    fn anchor_selects_smallest_start_offset_with_smallest_end_tiebreak() {
+        let matches = [
+            matched((10, 100), (50, 60)),
+            matched((10, 100), (20, 35)),
+            matched((10, 100), (20, 28)),
+            matched((10, 100), (20, 28)),
+        ];
+        let evaluation = count(
+            &matches,
+            EvaluationOptions {
+                file_id: 0,
+                rule_id: 0,
+                threshold: 0,
+                max_findings: usize::MAX,
+                profile: false,
+                suppressed: &|_| false,
+            },
+        )
+        .expect("evaluation succeeds");
+
+        assert_eq!(evaluation.findings.len(), 1);
+        let finding = evaluation.findings[0];
+        assert_eq!(finding.observed, 3);
+        assert_eq!(finding.anchor_start, 20);
+        assert_eq!(finding.anchor_end, 28);
     }
 }

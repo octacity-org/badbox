@@ -202,12 +202,16 @@ test("check flags select rules, override parameters, cap findings, and print JSO
     rule: "rust/excessive-clones",
     message: "3 clone calls, limit 1",
     start: { line: 1, column: 1, offset: 0 },
+    anchor: {
+      start: { line: 1, column: 13, offset: 12 },
+      end: { line: 1, column: 22, offset: 21 },
+    },
   });
 
   const overridden = await runCli(project, "check", "--rules", rules,
     "--param", "rust/excessive-clones.limit=2", "--param", 'rust/excessive-clones.method="42"');
   expect(overridden.code).toBe(0);
-  expect(overridden.stdout).toContain("more.rs:1:1-1:47 [info] rust/excessive-clones: 3 42 calls, limit 2");
+  expect(overridden.stdout).toContain("more.rs:1:1-1:47 (at 1:13-1:22) [info] rust/excessive-clones: 3 42 calls, limit 2");
   expect(overridden.stdout).toContain("2 files checked, 1 findings, 0 suppressed, 0 diagnostics");
 
   const wrongType = await runCli(project, "check", "--param", "rust/excessive-clones.limit=many");
@@ -226,7 +230,7 @@ test("check reports how many findings badbox-ignore comments suppressed", async 
   const result = await runCli(project, "check");
   expect(result.code).toBe(0);
   expect(result.stdout).not.toContain("rust/excessive-clones");
-  expect(result.stdout).toContain("2:1-2:63 [warning] rust/excessive-unwraps");
+  expect(result.stdout).toContain("2:1-2:63 (at 2:38-2:48) [warning] rust/excessive-unwraps");
   expect(result.stdout).toContain("1 files checked, 1 findings, 1 suppressed, 0 diagnostics");
 });
 
@@ -249,8 +253,8 @@ test("check --baseline-ref reports only findings the ref does not have", async (
   expect(result.stderr).toBe("");
   expect(result.code).toBe(0);
   expect(result.stdout).not.toContain("sample.rs:2:");
-  expect(result.stdout).toContain("sample.rs:3:1-3:37 [info] rust/excessive-clones");
-  expect(result.stdout).toContain("new.rs:1:1-1:39 [warning] rust/excessive-unwraps");
+  expect(result.stdout).toContain("sample.rs:3:1-3:37 (at 3:14-3:23) [info] rust/excessive-clones");
+  expect(result.stdout).toContain("new.rs:1:1-1:39 (at 1:14-1:24) [warning] rust/excessive-unwraps");
   expect(result.stdout).toContain("2 files checked, 2 findings, 2 also at HEAD, 0 suppressed, 0 diagnostics");
   const worktrees = Bun.spawnSync(["git", "worktree", "list"], { cwd: project, stdout: "pipe" });
   expect(worktrees.stdout.toString().trim().split("\n")).toHaveLength(1);
