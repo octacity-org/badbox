@@ -261,8 +261,10 @@ discovery but do not change where rules are loaded from.
 Discovery respects ignore files and hidden paths, skips common build and vendor directories, and
 does not follow nested symlinks.
 
-Each finding prints as `file:startLine:startColumn-endLine:endColumn`. Lines and columns are
-1-based, columns count Unicode code points, and the end column is exclusive.
+Each finding prints as
+`file:startLine:startColumn-endLine:endColumn (at anchorStartLine:anchorStartColumn-anchorEndLine:anchorEndColumn)`,
+showing the owning scope range followed by the earliest matching evidence range. Lines and columns
+are 1-based, columns count Unicode code points, and the end column is exclusive.
 
 | Flag | Effect |
 | --- | --- |
