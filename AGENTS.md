@@ -130,7 +130,7 @@ The DSL currently supports:
 - strictly greater-than count thresholds and scalar parameter overrides.
 
 Ordering is statement-level within the same nearest callable and lexical block; intervening
-siblings are allowed. Repeating a single-node capture name in the primary and an ordering selector
+siblings are allowed. Repeating a single-node capture name in the primary and a relational selector
 requires exact captured source-text equality. Immediate ordering and unsupported target/relation
 combinations are rejected explicitly. Never silently ignore a parsed rule condition.
 

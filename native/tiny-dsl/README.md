@@ -132,10 +132,11 @@ undeclared identifiers in the backtick pattern remain literal. `name...` declare
 capture. Badbox lowers declared names to the backend's capture notation before compilation.
 Capture names start with a letter and contain only letters, digits, and underscores.
 
-Capture names are rule-scoped for ordering relations. Repeating a single-node capture name in the
-primary selector and an ordering selector (`follows`, `precedes`, `not follows`, or `not precedes`) requires both occurrences to capture exactly
-the same source text. Different names remain independent. Repeating a primary capture name in a
-`has`, `lacks`, `inside`, or `not inside` selector is rejected because those relations do not correlate captures.
+Capture names are rule-scoped across relational selectors. Repeating a single-node capture name in
+the primary selector and a relational selector (`has`, `lacks`, `inside`, `not inside`, `follows`,
+`precedes`, `not follows`, or `not precedes`) requires both occurrences to capture exactly the same
+source text. Different names remain independent. Multiple-node captures (`name...`) cannot be
+correlated across selectors.
 
 Use an explicit syntax-node kind when the grammar already has a precise node:
 
