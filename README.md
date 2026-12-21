@@ -169,6 +169,9 @@ where group lacks any {
 }
 ```
 
+`group by nearest callable` ignores code outside functions. For scripts and module-level code, use
+`group by nearest callable or file`, which assigns such matches to the whole file.
+
 Ordering relations compare statements in the same nearest callable and lexical block:
 
 ```text
@@ -183,7 +186,9 @@ where match follows any {
 Repeating `statement` in both selectors requires the captured source text to be equal. Therefore,
 `first.reset()` does not satisfy a later `second.clearBindings()` match. Intervening sibling
 statements are allowed; nested callables and different branch, loop, switch, or error-handling
-blocks remain separate.
+blocks remain separate. Write `any across nested blocks` to also order a statement against a block
+nested in a later or earlier sibling statement, such as an `if` body. `if` and `else` branches still
+never order against each other.
 
 `not follows` and `not precedes` keep matches without such a statement, for example a lock with no
 later unlock of the same receiver in the same block:
@@ -209,14 +214,14 @@ relations, parameters, and fixture declarations. Runnable DSL examples live unde
 | Area | Supported today |
 | --- | --- |
 | Selection | Source-shaped `code(...)` patterns, optionally parsed in a context with `select`, and raw syntax-node kinds |
-| Ownership | Nearest callable for Rust, Go, PowerShell, Zig, TypeScript, TSX, JavaScript, Python, Java, C, C++, C#, PHP, Lua, Kotlin, Swift, Dart, Bash, and Ruby; explicit nearest node kinds elsewhere |
+| Ownership | Nearest callable for Rust, Go, PowerShell, Zig, TypeScript, TSX, JavaScript, Python, Java, C, C++, C#, PHP, Lua, Kotlin, Swift, Dart, Bash, and Ruby, with an optional fallback to the file for top-level code; explicit nearest node kinds elsewhere |
 | Capture predicates | `==`, `!=`, `in`, `not in`, and Rust-regex `matches` |
 | Containment | `where match inside any\|all` and `where match not inside any\|all` |
 | Owner evidence | `where group has any\|all` and `where group lacks any\|all` |
-| Ordering | Statement-level `follows`, `precedes`, `not follows`, and `not precedes` within one callable and lexical block |
+| Ordering | Statement-level `follows`, `precedes`, `not follows`, and `not precedes` within one callable and lexical block, optionally across nested blocks, and between top-level statements with `callable or file` |
 | Aggregation | Distinct selected ranges counted per owner with strict `count > threshold` |
 | Parameters | Rule-local scalar defaults with CLI and programmatic overrides; integers feed `count`, strings feed text conditions, and all can appear in messages |
-| Suppressions | `badbox-ignore <rule-id>` comments on the line above an owner, counted in the output |
+| Suppressions | `badbox-ignore <rule-id>` comments on the line above an owner or its first match, counted in the output |
 | New findings only | `--baseline-ref <ref>` hides findings that a git commit already has |
 | Rule format | Tiny DSL, compiled to the Badbox Rule IR |
 | Output | Deterministically ordered, bounded findings with exact total counts, line/column positions, byte offsets, and JSON |
@@ -276,8 +281,8 @@ are 1-based, columns count Unicode code points, and the end column is exclusive.
 
 #### Suppressions
 
-A `badbox-ignore` comment on the line directly above an owner's first line suppresses the listed
-rules for that owner:
+A `badbox-ignore` comment on the line directly above an owner's first line, or directly above the
+line of its first match, suppresses the listed rules for that owner:
 
 ```rust
 // badbox-ignore rust/excessive-clones
@@ -285,16 +290,19 @@ fn build_request() { /* ... */ }
 ```
 
 List several rule IDs separated by spaces or commas. A comment without a rule ID suppresses
-nothing. Badbox matches the marker in the source text, not only in comment nodes. Suppressed
-findings are not reported, but the summary line and JSON `suppressedCount` count them.
+nothing. Either comment hides the owner's whole finding, so for a finding owned by the file it also
+covers later matches in the same file. Badbox matches the marker in the source text, not only in
+comment nodes. Suppressed findings are not reported, but the summary line and JSON `suppressedCount`
+count them.
 
 #### Baseline
 
 `--baseline-ref main` checks the same paths in a temporary `git worktree` of `main`, using the
 current rules, and hides findings that already exist there. A finding already exists when the ref
 has a finding of the same rule, in the same repository-relative file, whose owner has identical
-source text. Moving code keeps a finding hidden; editing the owner, renaming its file, or changing
-the rule's parameters shows it again. The ref must exist locally, so shallow CI clones need enough
+source text. For a finding owned by the whole file, the first match's text is compared instead.
+Moving code keeps a finding hidden; editing the compared text, renaming its file, or changing the
+rule's parameters shows it again. The ref must exist locally, so shallow CI clones need enough
 history. Both checks collect every finding before the `--max-findings` limit applies.
 
 ### `test`

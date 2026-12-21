@@ -833,10 +833,10 @@ fn scan_file(
             let rule = AstGrepBackend::rule(&planned.rule);
             let started = Instant::now();
             let remaining = settings.max_findings.saturating_sub(findings.len());
-            let suppressed = |owner_start: usize| {
+            let suppressed = |offset: usize| {
                 lines
                     .as_ref()
-                    .is_some_and(|lines| suppressions.covers(lines.line(owner_start), &rule.id))
+                    .is_some_and(|lines| suppressions.covers(lines.line(offset), &rule.id))
             };
             let result = evaluator::evaluate(
                 rule,
@@ -925,6 +925,7 @@ fn scan(options: ScanOptions) -> Result<ScanOutput> {
                 docs: rule.docs.clone(),
                 threshold: resolved.threshold,
                 evidence_subject: rule.evidence.subject.clone(),
+                file_fallback: rule.scope.falls_back_to_file(),
             }
         })
         .collect();

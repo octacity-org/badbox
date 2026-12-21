@@ -39,7 +39,8 @@ illustrative.
   dependencies of this experimental format, not a promise of effortless
   backend replacement.
 - `group by nearest` assigns each match to its nearest **strict ancestor** of
-  the allowed kinds. A match without an owner is ignored. Rules must include
+  the allowed kinds. A match without an owner is ignored, unless the rule uses
+  `callable or file`, which assigns it to the whole file. Rules must include
   all boundaries they intend to respect; `callable` includes closures and
   anonymous functions, so their contents do not inflate enclosing counts.
 - `when count > n` counts distinct matched node ranges per owner. Owner

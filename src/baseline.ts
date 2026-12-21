@@ -16,8 +16,9 @@ export interface Baseline {
 /**
  * Check `paths` in the working tree and at `ref`, with the same rules, and keep only the findings
  * that `ref` does not have. A finding exists at `ref` when that commit has a finding of the same
- * rule, in the same repository-relative file, whose owner has identical source text. Repeated
- * identical owners are matched by count.
+ * rule, in the same repository-relative file, whose owner has identical source text. A finding owned
+ * by the whole file compares its anchor's text instead, because any edit changes the file's text.
+ * Repeated identical texts are matched by count.
  */
 export async function checkAgainstRef(
   ref: string,
@@ -96,8 +97,11 @@ async function findingKeys(result: CheckResult, root: string): Promise<string[]>
       source = new Uint8Array(await Bun.file(finding.file).arrayBuffer());
       sources.set(finding.file, source);
     }
-    const owner = decoder.decode(source.subarray(finding.ownerStart, finding.ownerEnd));
-    keys.push(`${finding.rule.id}\0${repositoryPath(root, finding.file)}\0${owner}`);
+    const fileOwned = finding.rule.fileFallback && finding.ownerStart === 0 && finding.ownerEnd === source.length;
+    const text = decoder.decode(fileOwned
+      ? source.subarray(finding.anchorStart, finding.anchorEnd)
+      : source.subarray(finding.ownerStart, finding.ownerEnd));
+    keys.push(`${finding.rule.id}\0${repositoryPath(root, finding.file)}\0${fileOwned ? "file" : "owner"}\0${text}`);
   }
   if (result.truncated) throw new Error("baseline comparison needs every finding record");
   return keys;

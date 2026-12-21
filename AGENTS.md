@@ -28,9 +28,9 @@ rewriting or LLM reasoning to the native engine.
   Text output prints `file:startLine:startColumn-endLine:endColumn (at anchorStartLine:anchorStartColumn-anchorEndLine:anchorEndColumn)`;
   JSON and the API also keep byte offsets for both the owner and the match anchor. `--baseline-ref`
   checks a temporary git worktree of the ref with the current rules and hides findings with the
-  same rule, repository-relative file, and owner source text.
-- A `badbox-ignore <rule-id>...` comment on the line directly above an owner's first line suppresses
-  those rules for that owner. Suppressed findings are counted in `suppressedCount`, never dropped
+  same rule, repository-relative file, and owner source text, or anchor source text for file owners.
+- A `badbox-ignore <rule-id>...` comment on the line directly above an owner's first line, or above
+  its anchor's line, suppresses those rules for that owner. Suppressed findings are counted in `suppressedCount`, never dropped
   silently.
 - Findings do not make the CLI fail. Invalid rules, invalid input, I/O errors, or syntax diagnostics
   make the check incomplete and produce a nonzero exit.
@@ -119,6 +119,7 @@ The DSL currently supports:
 - raw `node ...` selectors;
 - `group by nearest callable` for Rust, Go, PowerShell, Zig, TypeScript, TSX, JavaScript, Python,
   Java, C, C++, C#, PHP, Lua, Kotlin, Swift, Dart, Bash, and Ruby;
+- `group by nearest callable or file`, which owns matches outside every callable by the whole file;
 - explicit nearest node kinds for all supported languages;
 - capture text operators `==`, `!=`, `in`, `not in`, and Rust-regex `matches`, comparing against
   string literals or string parameters;
@@ -131,7 +132,9 @@ The DSL currently supports:
 - strictly greater-than count thresholds and scalar parameter overrides.
 
 Ordering is statement-level within the same nearest callable and lexical block; intervening
-siblings are allowed. Repeating a single-node capture name in the primary and a relational selector
+siblings are allowed. `any|all across nested blocks` also orders a statement against the enclosing
+statement of a match in a nested block; sibling blocks never order. With `callable or file`, ordering
+needs a language with top-level statements. Repeating a single-node capture name in the primary and a relational selector
 requires exact captured source-text equality. Immediate ordering and unsupported target/relation
 combinations are rejected explicitly. Never silently ignore a parsed rule condition.
 

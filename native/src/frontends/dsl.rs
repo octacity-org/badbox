@@ -45,9 +45,17 @@ fn lower_rule(rule: tiny_dsl::Rule) -> Result<Rule> {
         matches!(condition, Condition::Relation { relation, .. } if relation.is_ordering())
     }) {
         ensure!(
-            matches!(rule.group, Group::Callable),
+            matches!(rule.group, Group::Callable | Group::CallableOrFile),
             "rule {} uses follows or precedes, which requires grouping by nearest callable",
             rule.id
+        );
+        ensure!(
+            rule.group != Group::CallableOrFile
+                || callable_kinds(language).is_none()
+                || has_top_level_statements(language),
+            "rule {} uses follows or precedes with \"or file\", but {} has no top-level statements",
+            rule.id,
+            rule.language
         );
     }
     let parameters = rule
@@ -78,8 +86,13 @@ fn lower_rule(rule: tiny_dsl::Rule) -> Result<Rule> {
         _ => bail!("rule {} count threshold must be an integer", rule.id),
     };
     let selection = lower_selection(&rule.selection, language)?;
+    let scope = if rule.group == Group::CallableOrFile {
+        Scope::NearestAncestorOrFile
+    } else {
+        Scope::NearestAncestor
+    };
     let owners = match rule.group {
-        Group::Callable => callable_kinds(language)
+        Group::Callable | Group::CallableOrFile => callable_kinds(language)
             .ok_or_else(|| {
                 anyhow!(
                     "rule {} uses callable grouping, which is not mapped for {} yet; use nearest node(...) instead",
@@ -115,7 +128,7 @@ fn lower_rule(rule: tiny_dsl::Rule) -> Result<Rule> {
         threshold_parameter,
         selection,
         conditions,
-        scope: Scope::NearestAncestor(owners),
+        scope: scope(owners),
         aggregation: Aggregation::Count,
         threshold: Threshold::GreaterThan(threshold),
         evidence: Evidence {
@@ -256,6 +269,7 @@ fn lower_conditions(
                 target,
                 relation,
                 require_all,
+                across_nested_blocks,
                 selections,
             } => {
                 let target = match target {
@@ -282,6 +296,10 @@ fn lower_conditions(
                     ) || (target == RelationTarget::Match && relation.is_ordering()),
                     "rule {rule_id} uses a relational condition that does not execute yet"
                 );
+                ensure!(
+                    !across_nested_blocks || relation.is_ordering(),
+                    "rule {rule_id} uses \"across nested blocks\", which applies only to follows and precedes"
+                );
                 let shared_captures = selections
                     .iter()
                     .map(|selection| shared_capture_names(primary_captures, selection, rule_id))
@@ -290,6 +308,7 @@ fn lower_conditions(
                     target,
                     relation,
                     require_all: *require_all,
+                    across_nested_blocks: *across_nested_blocks,
                     selections: selections
                         .iter()
                         .map(|selection| lower_selection(selection, language))
@@ -487,6 +506,25 @@ fn callable_kinds(language: Language) -> Option<&'static [&'static str]> {
         Language::Ruby => Some(&["method", "singleton_method", "lambda", "block", "do_block"]),
         _ => None,
     }
+}
+
+/// Callable-mapped languages whose files can run statements outside every declaration.
+fn has_top_level_statements(language: Language) -> bool {
+    matches!(
+        language,
+        Language::Bash
+            | Language::CSharp
+            | Language::JavaScript
+            | Language::Kotlin
+            | Language::Lua
+            | Language::Php
+            | Language::PowerShell
+            | Language::Python
+            | Language::Ruby
+            | Language::Swift
+            | Language::Tsx
+            | Language::TypeScript
+    )
 }
 
 fn language(value: &str) -> Result<Language> {
@@ -919,6 +957,101 @@ rule rust/guarded for rust {
         )
         .expect_err("ordering requires a callable boundary");
         assert!(error.to_string().contains("grouping by nearest callable"));
+    }
+
+    fn ordering_rule(language: &str, group: &str, clause: &str) -> String {
+        format!(
+            r#"#badbox 1
+rule {language}/x for {language} {{
+  summary "x"
+  find code() `target()`
+  group by nearest {group}
+  where {clause} {{ code() `prepare()` }}
+  when count > 0
+  report {{
+    severity info
+    message "x"
+    evidence "x"
+  }}
+}}
+"#
+        )
+    }
+
+    #[test]
+    fn callable_or_file_lowers_to_a_file_fallback_scope() {
+        for language in ["python", "rust"] {
+            let rules = compile(&ordering_rule(
+                language,
+                "callable or file",
+                "group lacks any",
+            ))
+            .expect("group evidence works for every callable language");
+            assert!(rules[0].scope.falls_back_to_file());
+        }
+        let rules = compile(&ordering_rule("python", "callable", "match follows any"))
+            .expect("callable grouping lowers");
+        assert!(!rules[0].scope.falls_back_to_file());
+    }
+
+    #[test]
+    fn callable_or_file_orders_only_languages_with_top_level_statements() {
+        for language in ["go", "rust", "c", "cpp", "zig", "java", "dart"] {
+            for clause in ["match follows any", "match not precedes any"] {
+                let error = compile(&ordering_rule(language, "callable or file", clause))
+                    .expect_err(language);
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "rule {language}/x uses follows or precedes with \"or file\", but {language} has no top-level statements"
+                    )
+                );
+            }
+        }
+        let error = compile(&ordering_rule(
+            "scala",
+            "callable or file",
+            "match follows any",
+        ))
+        .expect_err("scala has no callable mapping");
+        assert!(error.to_string().contains("not mapped for scala"));
+    }
+
+    #[test]
+    fn nested_blocks_modifier_applies_only_to_ordering() {
+        let rules = compile(&ordering_rule(
+            "python",
+            "callable",
+            "match not follows all across nested blocks",
+        ))
+        .expect("nested ordering lowers");
+        assert!(matches!(
+            rules[0].conditions.as_slice(),
+            [Condition::Relation {
+                relation: Relation::NotFollows,
+                across_nested_blocks: true,
+                ..
+            }]
+        ));
+        for clause in [
+            "group has any",
+            "group lacks any",
+            "match inside any",
+            "match not inside any",
+        ] {
+            let error = compile(&ordering_rule(
+                "python",
+                "callable",
+                &format!("{clause} across nested blocks"),
+            ))
+            .expect_err(clause);
+            assert!(
+                error
+                    .to_string()
+                    .contains("applies only to follows and precedes"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

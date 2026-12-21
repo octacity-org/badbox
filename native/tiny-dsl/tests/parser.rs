@@ -143,6 +143,7 @@ rule rust/checked-calls for rust {
             target: RelationTarget::Group,
             relation: Relation::Lacks,
             require_all: false,
+            across_nested_blocks: false,
             selections: vec![
                 Selection::Code {
                     captures: vec![Capture {
@@ -251,6 +252,7 @@ fn parses_negated_match_containment() {
             target: RelationTarget::Match,
             relation: Relation::NotInside,
             require_all: false,
+            across_nested_blocks: false,
             selections: vec![Selection::Node("loop_expression".into())],
         }
     );
@@ -283,6 +285,7 @@ fn parses_negated_ordering() {
                 target: RelationTarget::Match,
                 relation,
                 require_all: true,
+                across_nested_blocks: false,
                 selections: vec![Selection::Node("return_expression".into())],
             }
         );
@@ -407,5 +410,60 @@ rule rust/test for rust {{
     ] {
         let error = parse(&report_with(extra)).expect_err(extra);
         assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn callable_groups_can_fall_back_to_the_file() {
+    let rule = rule_with("  find node call_expression");
+    let with_group = |group: &str| {
+        let source = rule.replace(
+            "group by nearest callable",
+            &format!("group by nearest {group}"),
+        );
+        assert!(source.contains(group), "{source}");
+        parse(&source)
+    };
+    let document = with_group("callable or file").expect("callable or file parses");
+    assert_eq!(document.rules[0].group, Group::CallableOrFile);
+
+    for group in [
+        "callable or module",
+        "callable or",
+        "node(function_item) or file",
+        "file",
+    ] {
+        with_group(group).expect_err(group);
+    }
+}
+
+#[test]
+fn relations_parse_the_nested_blocks_modifier() {
+    for (quantifier, require_all) in [("any", false), ("all", true)] {
+        let document = parse(&rule_with(&format!(
+            "  find node call_expression\n  where match not precedes {quantifier} across nested blocks {{ node return_expression }}"
+        )))
+        .expect("modifier parses");
+        assert_eq!(
+            document.rules[0].where_clauses[0],
+            WhereClause::Relation {
+                target: RelationTarget::Match,
+                relation: Relation::NotPrecedes,
+                require_all,
+                across_nested_blocks: true,
+                selections: vec![Selection::Node("return_expression".into())],
+            }
+        );
+    }
+
+    for clause in [
+        "any across blocks",
+        "any across nested",
+        "across nested blocks any",
+    ] {
+        parse(&rule_with(&format!(
+            "  find node call_expression\n  where match follows {clause} {{ node return_expression }}"
+        )))
+        .expect_err(clause);
     }
 }

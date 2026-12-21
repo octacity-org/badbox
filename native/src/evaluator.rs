@@ -24,7 +24,8 @@ pub struct EvaluationOptions<'a> {
     pub threshold: u32,
     pub max_findings: usize,
     pub profile: bool,
-    /// Whether an inline comment suppresses the finding whose owner starts at this byte offset.
+    /// Whether an inline comment suppresses findings at the line of this byte offset. It is asked
+    /// for the owner's start and for the anchor's start.
     pub suppressed: &'a dyn Fn(usize) -> bool,
 }
 
@@ -40,13 +41,13 @@ pub fn evaluate(
 
 fn count(matches: &[OwnedMatch], options: EvaluationOptions<'_>) -> Result<Evaluation> {
     let started = Instant::now();
-    let mut groups: HashMap<u64, Vec<u64>> = HashMap::new();
+    let mut groups: HashMap<(u64, bool), Vec<u64>> = HashMap::new();
     for matched in matches {
         groups
-            .entry(pack_range(
-                matched.owner.range.start,
-                matched.owner.range.end,
-            )?)
+            .entry((
+                pack_range(matched.owner.range.start, matched.owner.range.end)?,
+                matched.owner.is_file,
+            ))
             .or_default()
             .push(pack_range(matched.range.start, matched.range.end)?);
     }
@@ -57,7 +58,7 @@ fn count(matches: &[OwnedMatch], options: EvaluationOptions<'_>) -> Result<Evalu
     let mut finding_count = 0;
     let mut suppressed_count = 0;
     let mut output_build = Duration::ZERO;
-    for (owner, mut ranges) in groups {
+    for ((owner, _), mut ranges) in groups {
         ranges.sort_unstable();
         ranges.dedup();
         let observed = ranges.len();
@@ -65,7 +66,9 @@ fn count(matches: &[OwnedMatch], options: EvaluationOptions<'_>) -> Result<Evalu
             continue;
         }
         let (owner_start, owner_end) = unpack_range(owner);
-        if (options.suppressed)(owner_start as usize) {
+        let (anchor_start, anchor_end) = unpack_range(ranges[0]);
+        if (options.suppressed)(owner_start as usize) || (options.suppressed)(anchor_start as usize)
+        {
             suppressed_count += 1;
             continue;
         }
@@ -73,7 +76,6 @@ fn count(matches: &[OwnedMatch], options: EvaluationOptions<'_>) -> Result<Evalu
         if findings.len() >= options.max_findings {
             continue;
         }
-        let (anchor_start, anchor_end) = unpack_range(ranges[0]);
         let output_started = options.profile.then(Instant::now);
         findings.push(CompactFinding {
             file_id: options.file_id,
@@ -128,6 +130,7 @@ mod tests {
                     start: owner.0,
                     end: owner.1,
                 },
+                is_file: false,
             },
             range: ByteRange {
                 start: selected.0,
@@ -188,6 +191,59 @@ mod tests {
         assert_eq!(evaluation.finding_count, 1);
         assert_eq!(evaluation.suppressed_count, 1);
         assert_eq!(evaluation.findings[0].owner_start, 200);
+    }
+
+    #[test]
+    fn a_suppression_at_the_anchor_suppresses_the_finding() {
+        let matches = [
+            matched((10, 100), (40, 50)),
+            matched((10, 100), (20, 30)),
+            matched((200, 300), (210, 220)),
+            matched((200, 300), (240, 250)),
+        ];
+        let evaluation = count(
+            &matches,
+            EvaluationOptions {
+                file_id: 0,
+                rule_id: 0,
+                threshold: 0,
+                max_findings: usize::MAX,
+                profile: false,
+                // 20 is an anchor; 240 is a later match, which has no suppression location.
+                suppressed: &|offset| matches!(offset, 20 | 240),
+            },
+        )
+        .expect("evaluation succeeds");
+
+        assert_eq!(evaluation.suppressed_count, 1);
+        assert_eq!(evaluation.findings.len(), 1);
+        assert_eq!(evaluation.findings[0].owner_start, 200);
+    }
+
+    #[test]
+    fn a_file_owner_and_a_callable_with_the_same_range_stay_separate() {
+        let mut file_owned = matched((0, 100), (0, 100));
+        file_owned.owner.is_file = true;
+        let evaluation = count(
+            &[file_owned, matched((0, 100), (20, 30))],
+            EvaluationOptions {
+                file_id: 0,
+                rule_id: 0,
+                threshold: 0,
+                max_findings: usize::MAX,
+                profile: false,
+                suppressed: &|_| false,
+            },
+        )
+        .expect("evaluation succeeds");
+
+        assert_eq!(evaluation.finding_count, 2);
+        assert!(
+            evaluation
+                .findings
+                .iter()
+                .all(|finding| finding.observed == 1)
+        );
     }
 
     #[test]
