@@ -336,7 +336,7 @@ rule rust/excessive-unwraps for rust {
   expect(terminalResult.code).toBe(0);
   expect(terminalResult.stderr).toBe("");
   expect(terminalResult.stdout).toContain(
-    "sample.rs:1:1-1:63 [warning] rust/excessive-clones: 2 clone calls, limit 1 (2 > 1 clone call sites)",
+    "sample.rs:1:1-1:63 (at 1:16-1:25) [warning] rust/excessive-clones: 2 clone calls, limit 1 (2 > 1 clone call sites)",
   );
   expect(terminalResult.stdout).not.toContain("Borrow instead of cloning");
   expect(terminalResult.stdout).not.toContain("https://example.org/rules/rust/excessive-clones");
