@@ -342,6 +342,42 @@ rule rust/excessive-unwraps for rust {
   expect(terminalResult.stdout).not.toContain("https://example.org/rules/rust/excessive-clones");
 });
 
+test("check --sarif prints repository-relative results and keeps the exit code contract", async () => {
+  const project = await projectWithRules();
+  expect(Bun.spawnSync(["git", "init", "-q"], { cwd: project }).exitCode).toBe(0);
+  // A subdirectory still reports paths from the repository root.
+  const nested = join(project, "src");
+  const args = ["check", "--sarif", "--rules", join(project, ".badbox")];
+  const clean = await runCli(nested, ...args);
+  expect(clean.stderr).toBe("");
+  expect(clean.code).toBe(0);
+  expect((await runCli(nested, ...args)).stdout).toBe(clean.stdout);
+  const [run] = JSON.parse(clean.stdout).runs;
+  expect(run.results).toHaveLength(2);
+  expect(run.results[0]).toMatchObject({
+    ruleId: "rust/excessive-clones",
+    level: "note",
+    locations: [{
+      physicalLocation: {
+        artifactLocation: { uri: "src/sample.rs", uriBaseId: "%SRCROOT%" },
+        region: { startLine: 1, startColumn: 16, endLine: 1, endColumn: 25 },
+      },
+    }],
+  });
+
+  await Bun.write(join(nested, "broken.rs"), "fn broken( {");
+  const broken = await runCli(nested, ...args);
+  expect(broken.code).toBe(1);
+  const [invocation] = JSON.parse(broken.stdout).runs[0].invocations;
+  expect(invocation.executionSuccessful).toBe(false);
+  expect(invocation.toolExecutionNotifications).toHaveLength(1);
+
+  const conflict = await runCli(project, "check", "--sarif", "--json");
+  expect(conflict.code).toBe(1);
+  expect(conflict.stdout).toBe("");
+  expect(conflict.stderr).toContain("--json and --sarif cannot be used together");
+});
+
 test("check --baseline-ref identifies file-owned findings by their anchor", async () => {
   const project = await mkdtemp(join(tmpdir(), "badbox-cli-file-baseline-"));
   temporaryRoots.push(project);
