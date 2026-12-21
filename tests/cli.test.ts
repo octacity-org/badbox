@@ -402,7 +402,7 @@ rule python/eval for python {
   for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "base"]]) {
     const git = Bun.spawnSync(["git", "-c", "user.name=badbox", "-c", "user.email=badbox@example.com", ...args],
       { cwd: project, stderr: "pipe" });
-    expect([git.exitCode, git.stderr.toString()]).toEqual([0, ""]);
+    if (git.exitCode !== 0) throw new Error(git.stderr.toString());
   }
   await Bun.write(join(project, "kept.py"), "import os\n\neval(a)\nprint(os)\n");
   await Bun.write(join(project, "changed.py"), "eval(b)\n");
