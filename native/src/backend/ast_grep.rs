@@ -55,6 +55,7 @@ struct CompiledRelationCondition {
     target: RelationTarget,
     relation: Relation,
     require_all: bool,
+    across_nested_blocks: bool,
     selectors: Vec<Arc<CompiledStructuralSelector>>,
     shared_captures: Vec<Vec<String>>,
 }
@@ -99,17 +100,25 @@ struct SequenceContext {
     block: ByteRange,
 }
 
-#[derive(Clone, Copy)]
+/// Statement lists around a match, from the inside out.
+#[derive(Clone)]
+struct Sequence {
+    nearest: SequenceContext,
+    /// Further lists up to the owner. Collected only for `across nested blocks`.
+    enclosing: Vec<SequenceContext>,
+}
+
+#[derive(Clone)]
 struct OrderingFact {
-    owner: ByteRange,
-    sequence: SequenceContext,
+    owner: RawOwner,
+    sequence: Sequence,
     correlation_id: Option<u32>,
 }
 
 struct CandidateMatch {
     matched: OwnedMatch,
     kind: u16,
-    sequence: Option<SequenceContext>,
+    sequence: Option<Sequence>,
     correlation_ids: Vec<Option<u32>>,
 }
 
@@ -125,12 +134,15 @@ pub struct ExecutionKey {
     selector: StructuralSelection,
     conditions: Vec<Condition>,
     owners: Vec<String>,
+    file_fallback: bool,
 }
 
 pub struct CompiledRule {
     rule: Rule,
     selector: Arc<CompiledStructuralSelector>,
     owners: Vec<KindMatcher>,
+    file_fallback: bool,
+    across_nested_blocks: bool,
     text_conditions: Vec<CompiledTextCondition>,
     relations: Vec<CompiledRelationCondition>,
     relation_capture_offsets: Vec<usize>,
@@ -550,6 +562,7 @@ impl StructuralBackend for AstGrepBackend {
                     target,
                     relation,
                     require_all,
+                    across_nested_blocks,
                     selections,
                     shared_captures,
                 } => {
@@ -570,6 +583,7 @@ impl StructuralBackend for AstGrepBackend {
                         target: *target,
                         relation: *relation,
                         require_all: *require_all,
+                        across_nested_blocks: *across_nested_blocks,
                         selectors: selections
                             .iter()
                             .map(|selection| compile_selector(selection, rule.language, language))
@@ -593,6 +607,7 @@ impl StructuralBackend for AstGrepBackend {
             selector: rule.selection.clone(),
             conditions: resolved_conditions,
             owners: owner_key,
+            file_fallback: rule.scope.falls_back_to_file(),
         };
         let mut capture_offset = 0;
         let relation_capture_offsets = relations
@@ -604,6 +619,10 @@ impl StructuralBackend for AstGrepBackend {
             })
             .collect();
         Ok(CompiledRule {
+            file_fallback: rule.scope.falls_back_to_file(),
+            across_nested_blocks: relations
+                .iter()
+                .any(|relation| relation.across_nested_blocks),
             rule,
             selector,
             owners,
@@ -754,6 +773,10 @@ impl StructuralBackend for AstGrepBackend {
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
+        let file_range = ByteRange {
+            start: 0,
+            end: file.0.source().len(),
+        };
         for candidate in file.0.root().dfs() {
             let kind = usize::from(candidate.kind_id());
             let selector_ids = plan
@@ -797,15 +820,15 @@ impl StructuralBackend for AstGrepBackend {
                     if !shared_captures.is_empty() && correlation_id.is_none() {
                         continue;
                     }
-                    let owner = matched
-                        .ancestors()
-                        .find(|ancestor| rule.owners.iter().any(|kind| ancestor.matches(kind)));
-                    let sequence = sequence_context(matched.get_node(), rule.rule.language);
-                    if let (Some(owner), Some(sequence)) = (owner, sequence) {
+                    let Some((owner, owner_node)) = find_owner(rule, &matched, file_range) else {
+                        continue;
+                    };
+                    let sequence = sequence_context(rule, &matched, owner_node.as_ref());
+                    if let Some(sequence) = sequence {
                         ordering_facts[ordering_use.rule_index][ordering_use.relation_index]
                             [ordering_use.selection_index]
                             .push(OrderingFact {
-                                owner: byte_range(&owner),
+                                owner,
                                 sequence,
                                 correlation_id,
                             });
@@ -820,10 +843,7 @@ impl StructuralBackend for AstGrepBackend {
                         continue;
                     }
                     let owner_started = profile.then(Instant::now);
-                    let owner = matched
-                        .ancestors()
-                        .find(|ancestor| rule.owners.iter().any(|kind| ancestor.matches(kind)));
-                    let Some(owner) = owner else {
+                    let Some((owner, owner_node)) = find_owner(rule, &matched, file_range) else {
                         if let Some(owner_started) = owner_started {
                             ownership += owner_started.elapsed();
                         }
@@ -832,13 +852,11 @@ impl StructuralBackend for AstGrepBackend {
                     matches[rule_index].push(CandidateMatch {
                         matched: OwnedMatch {
                             range: byte_range(&matched),
-                            owner: RawOwner {
-                                range: byte_range(&owner),
-                            },
+                            owner,
                         },
                         kind: matched.kind_id(),
                         sequence: plan.rules_need_sequence[rule_index]
-                            .then(|| sequence_context(matched.get_node(), rule.rule.language))
+                            .then(|| sequence_context(rule, &matched, owner_node.as_ref()))
                             .flatten(),
                         correlation_ids: if plan.rules_need_correlation[rule_index] {
                             primary_correlation_ids(rule, &matched, &mut capture_interner)
@@ -1055,7 +1073,7 @@ fn ordering_relation_matches(
         Relation::NotFollows | Relation::NotPrecedes
     );
     // A match outside any statement list has nothing before or after it.
-    let Some(primary) = candidate.sequence else {
+    let Some(primary) = &candidate.sequence else {
         return negated;
     };
     let selection_matches = |(selection_index, facts): (usize, &Vec<OrderingFact>)| {
@@ -1068,18 +1086,19 @@ fn ordering_relation_matches(
                     .copied()
                     .flatten()
                     .is_some_and(|primary| fact.correlation_id == Some(primary));
-            same_range(fact.owner, candidate.matched.owner.range)
-                && same_range(fact.sequence.block, primary.block)
+            fact.owner.is_file == candidate.matched.owner.is_file
+                && same_range(fact.owner.range, candidate.matched.owner.range)
                 && captures_match
-                && match relation.relation {
-                    Relation::Follows | Relation::NotFollows => {
-                        fact.sequence.statement.end <= primary.statement.start
-                    }
-                    Relation::Precedes | Relation::NotPrecedes => {
-                        fact.sequence.statement.start >= primary.statement.end
-                    }
+                && statements_in_shared_block(
+                    &fact.sequence,
+                    primary,
+                    relation.across_nested_blocks,
+                )
+                .is_some_and(|(related, primary)| match relation.relation {
+                    Relation::Follows | Relation::NotFollows => related.end <= primary.start,
+                    Relation::Precedes | Relation::NotPrecedes => related.start >= primary.end,
                     _ => unreachable!("only ordering relations use ordering facts"),
-                }
+                })
         })
     };
     let matched = if relation.require_all {
@@ -1135,22 +1154,96 @@ fn relation_matches(
     }
 }
 
+/// The nearest owning ancestor, or the whole file when the rule groups by `callable or file`.
+/// The node is absent for a file owner.
+fn find_owner<'tree>(
+    rule: &CompiledRule,
+    matched: &NodeMatch<'tree, StrDoc<BackendLanguage>>,
+    file: ByteRange,
+) -> Option<(RawOwner, Option<Node<'tree, StrDoc<BackendLanguage>>>)> {
+    let node = matched
+        .ancestors()
+        .find(|ancestor| rule.owners.iter().any(|kind| ancestor.matches(kind)));
+    let owner = match &node {
+        Some(node) => RawOwner {
+            range: byte_range(node),
+            is_file: false,
+        },
+        None if rule.file_fallback => RawOwner {
+            range: file,
+            is_file: true,
+        },
+        None => return None,
+    };
+    Some((owner, node))
+}
+
 fn sequence_context(
+    rule: &CompiledRule,
     node: &Node<'_, StrDoc<BackendLanguage>>,
-    language: Language,
-) -> Option<SequenceContext> {
-    let containers = sequence_container_kinds(language)?;
+    owner: Option<&Node<'_, StrDoc<BackendLanguage>>>,
+) -> Option<Sequence> {
+    let containers = sequence_container_kinds(rule.rule.language)?;
     let mut statement = node.clone();
+    let mut inside_owner = true;
+    let mut sequence: Option<Sequence> = None;
     for ancestor in node.ancestors() {
-        if containers.iter().any(|kind| ancestor.kind() == *kind) {
-            return Some(SequenceContext {
+        if owner.is_some_and(|owner| owner.node_id() == ancestor.node_id()) {
+            inside_owner = false;
+        }
+        if sequence.is_some() && !inside_owner {
+            break;
+        }
+        // The file's root lists the top-level statements that a file owner orders.
+        if containers.iter().any(|kind| ancestor.kind() == *kind)
+            || (rule.file_fallback && ancestor.parent().is_none())
+        {
+            let context = SequenceContext {
                 statement: byte_range(&statement),
                 block: byte_range(&ancestor),
-            });
+            };
+            match &mut sequence {
+                Some(sequence) => sequence.enclosing.push(context),
+                None => {
+                    sequence = Some(Sequence {
+                        nearest: context,
+                        enclosing: Vec::new(),
+                    });
+                }
+            }
+            if !rule.across_nested_blocks {
+                break;
+            }
         }
         statement = ancestor;
     }
-    None
+    sequence
+}
+
+/// The statements that hold `related` and `primary` in one common block. Without `nested`, both
+/// matches must have the same nearest block. With it, the deeper match is lifted to its enclosing
+/// statement when its block is nested in the other's. Sibling blocks have no common block here.
+fn statements_in_shared_block(
+    related: &Sequence,
+    primary: &Sequence,
+    nested: bool,
+) -> Option<(ByteRange, ByteRange)> {
+    let statement_in = |sequence: &Sequence, block: ByteRange| {
+        let enclosing = if nested {
+            sequence.enclosing.as_slice()
+        } else {
+            &[]
+        };
+        std::iter::once(&sequence.nearest)
+            .chain(enclosing)
+            .find(|context| same_range(context.block, block))
+            .map(|context| context.statement)
+    };
+    if let Some(statement) = statement_in(related, primary.nearest.block) {
+        return Some((statement, primary.nearest.statement));
+    }
+    statement_in(primary, related.nearest.block)
+        .map(|statement| (related.nearest.statement, statement))
 }
 
 fn same_range(left: ByteRange, right: ByteRange) -> bool {

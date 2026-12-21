@@ -56,6 +56,8 @@ pub struct Capture {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Group {
     Callable,
+    /// The nearest callable, or the whole file for a match outside every callable.
+    CallableOrFile,
     Node(Vec<String>),
 }
 
@@ -81,6 +83,8 @@ pub enum WhereClause {
         target: RelationTarget,
         relation: Relation,
         require_all: bool,
+        /// `across nested blocks`: order a statement against the enclosing statements of the other.
+        across_nested_blocks: bool,
         selections: Vec<Selection>,
     },
 }
@@ -427,6 +431,10 @@ impl Parser {
         self.keyword("by")?;
         self.keyword("nearest")?;
         if self.take_keyword("callable") {
+            if self.take_keyword("or") {
+                self.keyword("file")?;
+                return Ok(Group::CallableOrFile);
+            }
             return Ok(Group::Callable);
         }
         self.keyword("node")?;
@@ -506,6 +514,11 @@ impl Parser {
             self.keyword("any")?;
             false
         };
+        let across_nested_blocks = self.take_keyword("across");
+        if across_nested_blocks {
+            self.keyword("nested")?;
+            self.keyword("blocks")?;
+        }
         self.symbol(TokenKind::LeftBrace)?;
         let mut selections = Vec::new();
         while !self.take_symbol(TokenKind::RightBrace) {
@@ -518,6 +531,7 @@ impl Parser {
             target,
             relation,
             require_all,
+            across_nested_blocks,
             selections,
         })
     }

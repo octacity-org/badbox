@@ -197,6 +197,19 @@ use raw node kinds:
 group by nearest node(function_item, closure_expression)
 ```
 
+Code outside every callable has no owner under `nearest callable`, so its matches are ignored. To
+check top-level code as well, fall back to the file:
+
+```text
+group by nearest callable or file
+```
+
+A match inside a callable still belongs to its nearest callable. A match outside every callable
+belongs to the file, whose range covers the whole source text. `or file` works for every language
+with a `callable` mapping and does not combine with `node(...)`. `group has` and `group lacks` read
+the owner's whole range, so for a file owner they also see evidence inside its functions, just as a
+function's range includes its closures.
+
 ### Conditions
 
 Version 1 aggregates distinct selected ranges per owner and compares the exact count:
@@ -289,12 +302,47 @@ structural matches in one syntax-tree traversal per file, then evaluates the rel
 ranges. Identical selectors are collected once and shared by every rule that references them; it
 does not rescan an owner for every primary match.
 
-Ordering relations require `group by nearest callable`. Primary and auxiliary matches must
+Ordering relations require `group by nearest callable` or `group by nearest callable or file`. Primary and auxiliary matches must
 resolve to statements in the same lexical block and to the same nearest callable. Intervening
 sibling statements are allowed. Nested callables and different branch, loop, switch, or
 error-handling blocks do not satisfy the relation. `any` means at least one listed selector has a
 qualifying occurrence; `all` means every listed selector does. Immediate-sibling ordering is not
 implemented.
+
+With `or file`, the file's top level is a statement list too, so top-level statements order against
+each other. A top-level match and a match inside a callable have different owners and never do. This
+needs a language with top-level statements: Bash, C#, JavaScript, Kotlin, Lua, PHP, PowerShell,
+Python, Ruby, Swift, TSX, or TypeScript. Ordering with `or file` is an error in the other languages.
+
+#### Ordering across nested blocks
+
+By default both statements must be in the same block. `across nested blocks` after `any` or `all`
+also accepts one block that encloses the other:
+
+```text
+find code(x, y) `train_test_split(x, y)`
+group by nearest callable
+where match follows any across nested blocks {
+  code(scaler, data) `scaler.fit_transform(data)`
+}
+```
+
+Badbox lifts the match in the deeper block to its enclosing statement in the other match's block,
+then compares the two statements as usual:
+
+```python
+def main(X, y):
+    X = scaler.fit_transform(X)
+    if args.split:                       # compared with the line above
+        parts = train_test_split(X, y)
+```
+
+- Sibling blocks, such as `if` and `else`, `try` and `except`, or two separate `if` statements,
+  never order against each other. A statement's header does not order against its own body.
+- Nested callables remain a boundary.
+- The comparison is lexical. Inside a loop, the end of the body runs before the start of the body
+  on the next iteration, and Badbox does not see that.
+- The modifier applies only to `follows`, `precedes`, and their negations. Other relations reject it.
 
 When a single-node capture name occurs in both the primary selector and a relational selector
 (`has`, `lacks`, `inside`, `not inside`, `follows`, `precedes`, `not follows`, or `not precedes`),
@@ -320,10 +368,12 @@ A lexical block is one of the language's statement-list nodes:
 | Bash | `compound_statement`, `do_group`, `case_item` |
 | Ruby | `body_statement`, `block_body`, `then`, `else`, `do`, `begin`, `ensure` |
 
-Each switch case is its own list, so statements in different cases never satisfy each other. A body
+Each switch case is its own list, so statements in different cases never satisfy each other. With `or file`, the file's root node is a
+list as well. A body
 without a statement-list node belongs to the statement that contains it. Examples are a braceless
 `if (flag) target();` in C-family languages and Bash `if` bodies. So `prepare(); if (flag) target();`
-satisfies `follows`, while `prepare(); if (flag) { target(); }` does not.
+satisfies `follows`, while `prepare(); if (flag) { target(); }` does so only
+`across nested blocks`.
 
 ## Tests and fixtures
 
@@ -372,7 +422,8 @@ buffer.
 - Badbox executes `find -> where -> group -> count -> threshold -> report`, including text
   predicates, `match inside`, `match not inside`, `group has/lacks`, `match follows/precedes`, and
   `match not follows/not precedes`.
-- Statement ordering executes for every language with a `callable` mapping. Immediate ordering and
+- Statement ordering executes for every language with a `callable` mapping, and at file level for
+  those with top-level statements. Immediate ordering and
   unsupported target/relation combinations are rejected by the scanner.
 - `callable` has semantic mappings for Rust, Go, PowerShell, Zig, TypeScript, TSX, JavaScript,
   Python, Java, C, C++, C#, PHP, Lua, Kotlin, Swift, Dart, Bash, and Ruby. Other languages use

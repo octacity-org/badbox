@@ -180,9 +180,11 @@ pub struct ByteRange {
     pub end: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct RawOwner {
     pub range: ByteRange,
+    /// The file fallback owner. A callable can span the same bytes and is still another owner.
+    pub is_file: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -257,6 +259,8 @@ pub struct RuleMetadata {
     pub severity: Severity,
     pub threshold: u32,
     pub evidence_subject: String,
+    /// Whether matches outside every callable are owned by the whole file.
+    pub file_fallback: bool,
 }
 
 #[derive(Debug, Serialize)]

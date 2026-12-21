@@ -64,6 +64,11 @@ export interface RuleMetadata {
   readonly severity: CheckSeverity;
   readonly threshold: number;
   readonly evidenceSubject: string;
+  /**
+   * Whether the rule groups by `callable or file`. A match outside every callable is then owned by
+   * the whole file, from byte 0 to its end.
+   */
+  readonly fileFallback: boolean;
 }
 
 export interface InspectOptions {

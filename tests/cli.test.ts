@@ -341,3 +341,41 @@ rule rust/excessive-unwraps for rust {
   expect(terminalResult.stdout).not.toContain("Borrow instead of cloning");
   expect(terminalResult.stdout).not.toContain("https://example.org/rules/rust/excessive-clones");
 });
+
+test("check --baseline-ref identifies file-owned findings by their anchor", async () => {
+  const project = await mkdtemp(join(tmpdir(), "badbox-cli-file-baseline-"));
+  temporaryRoots.push(project);
+  await mkdir(join(project, ".badbox"));
+  await Bun.write(join(project, ".badbox", "eval.badbox"), `#badbox 1
+
+rule python/eval for python {
+  summary "eval call"
+  find code(value) \`eval(value)\`
+  group by nearest callable or file
+  when count > 0
+  report {
+    severity warning
+    message "eval call"
+    evidence "eval calls"
+  }
+}
+`);
+  await Bun.write(join(project, "kept.py"), "eval(a)\n");
+  await Bun.write(join(project, "changed.py"), "eval(a)\n");
+  await Bun.write(join(project, "callable.py"), "def f():\n    eval(a)\n");
+  for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "base"]]) {
+    const git = Bun.spawnSync(["git", "-c", "user.name=badbox", "-c", "user.email=badbox@example.com", ...args],
+      { cwd: project, stderr: "pipe" });
+    expect([git.exitCode, git.stderr.toString()]).toEqual([0, ""]);
+  }
+  await Bun.write(join(project, "kept.py"), "import os\n\neval(a)\nprint(os)\n");
+  await Bun.write(join(project, "changed.py"), "eval(b)\n");
+  await Bun.write(join(project, "callable.py"), "def f():\n    eval(a)\n    print(a)\n");
+
+  const result = await runCli(project, "check", "--baseline-ref", "HEAD");
+  expect(result.stderr).toBe("");
+  expect(result.stdout).not.toContain("kept.py");
+  expect(result.stdout).toContain("changed.py:1:1-2:1 (at 1:1-1:8)");
+  expect(result.stdout).toContain("callable.py:1:1-3:13");
+  expect(result.stdout).toContain("2 findings, 1 also at HEAD");
+});

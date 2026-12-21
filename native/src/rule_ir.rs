@@ -59,6 +59,9 @@ pub enum Condition {
         target: RelationTarget,
         relation: Relation,
         require_all: bool,
+        /// Ordering relations only: also order a statement against the enclosing statements of
+        /// the other match when one block encloses the other.
+        across_nested_blocks: bool,
         selections: Vec<StructuralSelection>,
         shared_captures: Vec<Vec<String>>,
     },
@@ -111,6 +114,8 @@ impl Relation {
 #[derive(Clone, Debug)]
 pub enum Scope {
     NearestAncestor(Vec<String>),
+    /// The nearest ancestor, or the whole file for a match without one.
+    NearestAncestorOrFile(Vec<String>),
 }
 
 impl Rule {
@@ -132,8 +137,12 @@ impl Rule {
 impl Scope {
     pub fn nearest_ancestor_kinds(&self) -> &[String] {
         match self {
-            Self::NearestAncestor(kinds) => kinds,
+            Self::NearestAncestor(kinds) | Self::NearestAncestorOrFile(kinds) => kinds,
         }
+    }
+
+    pub fn falls_back_to_file(&self) -> bool {
+        matches!(self, Self::NearestAncestorOrFile(_))
     }
 }
 
