@@ -224,7 +224,7 @@ relations, parameters, and fixture declarations. Runnable DSL examples live unde
 | Suppressions | `badbox-ignore <rule-id>` comments on the line above an owner or its first match, counted in the output |
 | New findings only | `--baseline-ref <ref>` hides findings that a git commit already has |
 | Rule format | Tiny DSL, compiled to the Badbox Rule IR |
-| Output | Deterministically ordered, bounded findings with exact total counts, line/column positions, byte offsets, and JSON |
+| Output | Deterministically ordered, bounded findings with exact total counts, line/column positions, byte offsets, JSON, and SARIF 2.1.0 |
 
 ## Supported languages
 
@@ -244,7 +244,7 @@ dependency, build-configuration, or semantic type detection.
 ```text
 badbox create <name.badbox>
 badbox check [path ...] [--rules <path>]... [--param <rule.name=value>]...
-             [--max-findings <n>] [--json] [--baseline-ref <ref>]
+             [--max-findings <n>] [--json | --sarif] [--baseline-ref <ref>]
 badbox test
 badbox -v | --version
 ```
@@ -277,7 +277,28 @@ are 1-based, columns count Unicode code points, and the end column is exclusive.
 | `--param <rule.name=value>` | Override a rule parameter, such as `rust/excessive-clones.limit=4`. Digits are integers, `true`/`false` are booleans, and anything else is a string. Quote the value, as in `x/y.name="42"`, to force a string. Repeatable. |
 | `--max-findings <n>` | Return at most `n` findings. The total count stays exact. The default is 10,000. |
 | `--json` | Print one JSON document with findings, positions, byte offsets, counts, and diagnostics. |
+| `--sarif` | Print one SARIF 2.1.0 document instead. Cannot be combined with `--json`. |
 | `--baseline-ref <ref>` | Report only findings that the git commit `ref` does not have. |
+
+#### SARIF
+
+`--sarif` writes the format that GitHub code scanning and other SARIF viewers read:
+
+```bash
+bunx badbox check --sarif > badbox.sarif
+```
+
+Each result points at the finding's first match. File URIs are relative to the root of the git
+repository that contains the current directory, or to the current directory outside a repository;
+files outside that root keep an absolute URI. Severities map to `note`, `warning`, and `error`.
+Diagnostics become error notifications, and the exit code is the same as without the flag.
+`suppressedCount` is recorded as a number, without the individual findings.
+
+`help` belongs to the rule in SARIF, so `{count}` stays a placeholder there. `docs` becomes `helpUri`
+when it is an `http` or `https` URL and is appended to the help text otherwise.
+
+Badbox does not write `partialFingerprints`. GitHub's `upload-sarif` action computes them from the
+source; GitHub warns that uploading directly through its API without them can duplicate alerts.
 
 #### Suppressions
 
@@ -461,7 +482,7 @@ See the [benchmark methodology](benchmarks/README.md),
 | Path | Purpose |
 | --- | --- |
 | `src/cli.ts` | `check`, `test`, `create`, and `--version` commands |
-| `src/reporters/` | Terminal and `--json` output |
+| `src/reporters/` | Terminal, `--json`, and `--sarif` output |
 | `src/baseline.ts` | `check --baseline-ref` git worktree comparison |
 | `src/scanner/` | Public TypeScript API and native-addon loading |
 | `native/src/rule_ir.rs` | Backend-independent rule model |

@@ -87,6 +87,15 @@ export async function checkAgainstRef(
   }
 }
 
+/** Root of the git repository that contains the current directory, if there is one. */
+export function repositoryRoot(): string | undefined {
+  try {
+    return realpathSync.native(git(["rev-parse", "--show-toplevel"], process.cwd()).trim());
+  } catch {
+    return undefined;
+  }
+}
+
 async function findingKeys(result: CheckResult, root: string): Promise<string[]> {
   const sources = new Map<string, Uint8Array>();
   const decoder = new TextDecoder();

@@ -4,14 +4,16 @@ import { inspect, testRules } from "./scanner/index.ts";
 import type { RuleTestResult } from "./scanner/index.ts";
 import { reportCheck } from "./reporters/terminal.ts";
 import { formatJson } from "./reporters/json.ts";
-import { checkAgainstRef } from "./baseline.ts";
+import { formatSarif } from "./reporters/sarif.ts";
+import { checkAgainstRef, repositoryRoot } from "./baseline.ts";
+import { realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import packageManifest from "../package.json" with { type: "json" };
 
 const usage = "Usage: badbox check [path ...] [--rules <path>]... [--param <rule.name=value>]...\n" +
-  "                    [--max-findings <n>] [--json] [--baseline-ref <ref>]\n" +
+  "                    [--max-findings <n>] [--json | --sarif] [--baseline-ref <ref>]\n" +
   "       badbox test\n" +
   "       badbox create <name.badbox>\n" +
   "       badbox -v | --version";
@@ -46,9 +48,11 @@ if ((command === "-v" || command === "--version") && args.length === 0) {
         param: { type: "string", multiple: true },
         "max-findings": { type: "string" },
         json: { type: "boolean" },
+        sarif: { type: "boolean" },
         "baseline-ref": { type: "string" },
       },
     });
+    if (values.json && values.sarif) throw new Error("--json and --sarif cannot be used together");
     const options = {
       paths: positionals.length ? positionals : [process.cwd()],
       rulePaths: values.rules ?? [join(process.cwd(), ".badbox")],
@@ -61,6 +65,8 @@ if ((command === "-v" || command === "--version") && args.length === 0) {
       : await checkAgainstRef(ref, options);
     if (values.json) {
       console.log(formatJson(result, baseline));
+    } else if (values.sarif) {
+      console.log(formatSarif(result, repositoryRoot() ?? realpathSync.native(process.cwd()), baseline));
     } else {
       reportCheck(result, baseline);
     }

@@ -24,7 +24,7 @@ rewriting or LLM reasoning to the native engine.
   header and an editable example. It must not overwrite an existing file.
 - `badbox test` runs DSL `test` fixtures from `.badbox/` against their own rule. Failed tests,
   invalid rules, and an empty test set produce a nonzero exit. `count` requires `findings 1`.
-- `badbox check` accepts `--rules`, `--param`, `--max-findings`, `--json`, and `--baseline-ref`.
+- `badbox check` accepts `--rules`, `--param`, `--max-findings`, `--json`, `--sarif`, and `--baseline-ref`.
   Text output prints `file:startLine:startColumn-endLine:endColumn (at anchorStartLine:anchorStartColumn-anchorEndLine:anchorEndColumn)`;
   JSON and the API also keep byte offsets for both the owner and the match anchor. `--baseline-ref`
   checks a temporary git worktree of the ref with the current rules and hides findings with the
@@ -87,6 +87,7 @@ this split when extending execution; do not reintroduce per-rule tree scans.
 - `src/scanner/types.ts` — public result and profiling types.
 - `src/reporters/terminal.ts` — human-readable CLI output.
 - `src/reporters/json.ts` — `check --json` output.
+- `src/reporters/sarif.ts` — `check --sarif` output.
 - `src/baseline.ts` — `check --baseline-ref` git worktree comparison.
 - `native/src/lib.rs` — N-API entrypoint, rule loading, planning, discovery, caches, parallel file
   execution, and compact result assembly.
