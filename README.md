@@ -9,7 +9,7 @@ while leaving the decision to a developer or coding agent.
 Badbox ships no default policies and performs no automatic rewriting. Each project owns its rules
 under `.badbox/`.
 
-Current npm version: `0.4.0`
+Current npm version: `0.5.0`
 
 Current rule format: `#badbox 1` (experimental)
 
@@ -439,7 +439,7 @@ output remains deterministic.
 - Syntax-error files and source files that are not UTF-8 produce diagnostics and no partial
   findings.
 - Caches do not survive a CLI process and still read file contents for validation.
-- Findings are bounded to 10,000 records by default. Increasing `maxFindings` adds 36 bytes per
+- Findings are bounded to 10,000 records by default. Increasing `maxFindings` adds 60 bytes per
   returned finding. `--baseline-ref` collects every finding on both sides before applying the
   limit.
 - Rule format version `1` remains experimental.
@@ -500,7 +500,7 @@ All six npm packages and both Rust manifests must use the same release version. 
 invariant before publishing:
 
 ```bash
-bun run scripts/validate-release.ts 0.4.0
+bun run scripts/validate-release.ts 0.5.0
 bun run ci
 ```
 
